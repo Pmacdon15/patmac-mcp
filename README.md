@@ -21,10 +21,22 @@ Requires `VERCEL_TOKEN` (and optional `VERCEL_TEAM_ID`). GitHub tools continue t
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `GITHUB_TOKEN` | Yes (for GitHub tools) | Fine-grained PAT (`Metadata: Read`, `Contents: Write`) |
+| `GITHUB_TOKEN` | Yes (for GitHub tools) | Fine-grained PAT (`Metadata: Read`, `Contents: Write`, plus `Workflows: Read and write` if pushing `.github/workflows/*` via MCP) |
 | `MCP_AUTH_TOKEN` | Yes | Static Bearer secret & OAuth 2.1 HMAC signing key / approval passphrase |
 | `VERCEL_TOKEN` | Optional | Vercel Personal Access Token scoped to your account/team (`pmacdon15`) |
 | `VERCEL_TEAM_ID` | Optional | Default Vercel team ID passed when `teamId` is omitted |
+
+## Optional CI, Claude Auto-Fix & Sentry Secrets (GitHub Actions)
+
+The Sentry companion scripts (`scripts/sentry-*.ts`) and workflows (`.github/workflows/{ci,claude,sentry-poll,sentry-resolve}.yml`) gracefully no-op until configured. When integrating later, add these repository secrets in **GitHub → Settings → Secrets and variables → Actions**:
+
+| Secret | Purpose |
+| --- | --- |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Claude subscription token for `.github/workflows/claude.yml` |
+| `SENTRY_READ_TOKEN` | Read-only Sentry token for polling errors and fetching context |
+| `SENTRY_WRITE_TOKEN` | Isolated Sentry token (`Issue & Event: Read & Write`) for resolving/commenting on issues |
+
+Optional variables: `SENTRY_ORG` (defaults to `pat-mac`), `SENTRY_PROJECT` (defaults to `patmac-mcp`).
 
 ## Local Development & Testing
 
