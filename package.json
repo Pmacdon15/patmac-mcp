@@ -1,25 +1,36 @@
 {
-  "name": "github-signed-commit-mcp",
-  "version": "1.1.0",
-  "private": true,
-  "description": "Minimal Streamable HTTP MCP server on Vercel for GitHub-signed (Verified) commits and Vercel management.",
-  "scripts": {
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
-    "dev": "vercel dev"
-  },
-  "dependencies": {
-    "@sentry/node": "^11.28.0"
-  },
-  "devDependencies": {
-    "@types/node": "^22.0.0",
-    "@vercel/node": "^5.0.0",
-    "@vitest/coverage-v8": "^2.1.8",
-    "typescript": "^5.7.0",
-    "vitest": "^2.1.8"
-  },
-  "engines": {
-    "node": ">=20"
-  }
+	"name": "github-signed-commit-mcp",
+	"version": "1.1.0",
+	"private": true,
+	"description": "Minimal Streamable HTTP MCP server on Vercel for GitHub-signed (Verified) commits and Vercel management.",
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"lint": "biome check --write --unsafe",
+		"format": "biome format --write",
+		"test": "vitest run",
+		"test:watch": "vitest",
+		"test:coverage": "vitest run --coverage",
+		"dev": "vercel dev"
+	},
+	"dependencies": {
+		"@sentry/node": "^11.28.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.11",
+		"@types/node": "^22.0.0",
+		"@vercel/node": "^5.0.0",
+		"@vitest/coverage-v8": "^5.1.2",
+		"typescript": "^5.7.0",
+		"vitest": "^5.1.2"
+	},
+	"engines": {
+		"node": ">=20"
+	},
+	"packageManager": "bun@1.4.4",
+	"overrides": {
+		"@fastify/busboy": "^3.2.1",
+		"path-to-regexp": "^6.3.0",
+		"tar": "^8.0.2",
+		"undici": "^6.29.1"
+	}
 }
