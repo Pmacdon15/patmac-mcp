@@ -26,6 +26,17 @@ Requires `VERCEL_TOKEN` (and optional `VERCEL_TEAM_ID`). GitHub tools continue t
 | `VERCEL_TOKEN` | Optional | Vercel Personal Access Token scoped to your account/team (`pmacdon15`) |
 | `VERCEL_TEAM_ID` | Optional | Default Vercel team ID passed when `teamId` is omitted |
 
+## Local Development & Testing
+
+```bash
+npm install
+npm run typecheck
+npm test
+npm run test:coverage
+```
+
+Coverage thresholds are enforced in `vitest.config.ts` and run automatically on pull requests and pushes to `main` via `.github/workflows/ci.yml`.
+
 ## Connect in Gemini
 
 1. Open **Gemini → Connectors → Add custom connector**.
