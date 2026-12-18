@@ -5,10 +5,12 @@ A minimal, zero-runtime-dependency Vercel serverless MCP server exposing a Strea
 ## Exposed MCP Tools
 
 ### GitHub (Signed Commits)
+
 - `commit_signed_files` — Creates a GitHub-signed (**Verified**) commit via GraphQL `createCommitOnBranch`. Returns `{ oid, url, signature: { isValid, state, wasSignedByGitHub } }`.
 - `get_branch_head` — Returns the current HEAD commit OID and message for a branch.
 
 ### Vercel (Projects, Env Vars, Domains, DNS, Deployments)
+
 Requires `VERCEL_TOKEN` (and optional `VERCEL_TEAM_ID`). GitHub tools continue to work if `VERCEL_TOKEN` is unset.
 
 - **Projects:** `vercel_list_projects`, `vercel_get_project`, `vercel_create_project`, `vercel_edit_project`
@@ -19,35 +21,44 @@ Requires `VERCEL_TOKEN` (and optional `VERCEL_TEAM_ID`). GitHub tools continue t
 
 ## Environment Variables (Vercel)
 
-| Variable | Required | Purpose |
-| --- | --- | --- |
-| `GITHUB_TOKEN` | Yes (for GitHub tools) | Fine-grained PAT (`Metadata: Read`, `Contents: Write`, plus `Workflows: Read and write` if pushing `.github/workflows/*` via MCP) |
-| `MCP_AUTH_TOKEN` | Yes | Static Bearer secret & OAuth 2.1 HMAC signing key / approval passphrase |
-| `VERCEL_TOKEN` | Optional | Vercel Personal Access Token scoped to your account/team (`pmacdon15`) |
-| `VERCEL_TEAM_ID` | Optional | Default Vercel team ID passed when `teamId` is omitted |
+| Variable         | Required               | Purpose                                                                                                                           |
+| ---------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_TOKEN`   | Yes (for GitHub tools) | Fine-grained PAT (`Metadata: Read`, `Contents: Write`, plus `Workflows: Read and write` if pushing `.github/workflows/*` via MCP) |
+| `MCP_AUTH_TOKEN` | Yes                    | Static Bearer secret & OAuth 2.1 HMAC signing key / approval passphrase                                                           |
+| `VERCEL_TOKEN`   | Optional               | Vercel Personal Access Token scoped to your account/team (`pmacdon15`)                                                            |
+| `VERCEL_TEAM_ID` | Optional               | Default Vercel team ID passed when `teamId` is omitted                                                                            |
 
 ## Optional CI, Claude Auto-Fix & Sentry Secrets (GitHub Actions)
 
 The Sentry companion scripts (`scripts/sentry-*.ts`) and workflows (`.github/workflows/{ci,claude,sentry-poll,sentry-resolve}.yml`) gracefully no-op until configured. When integrating later, add these repository secrets in **GitHub → Settings → Secrets and variables → Actions**:
 
-| Secret | Purpose |
-| --- | --- |
-| `CLAUDE_CODE_OAUTH_TOKEN` | Claude subscription token for `.github/workflows/claude.yml` |
-| `SENTRY_READ_TOKEN` | Read-only Sentry token for polling errors and fetching context |
-| `SENTRY_WRITE_TOKEN` | Isolated Sentry token (`Issue & Event: Read & Write`) for resolving/commenting on issues |
+| Secret                    | Purpose                                                                                  |
+| ------------------------- | ---------------------------------------------------------------------------------------- |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Claude subscription token for `.github/workflows/claude.yml`                             |
+| `SENTRY_READ_TOKEN`       | Read-only Sentry token for polling errors and fetching context                           |
+| `SENTRY_WRITE_TOKEN`      | Isolated Sentry token (`Issue & Event: Read & Write`) for resolving/commenting on issues |
 
 Optional variables: `SENTRY_ORG` (defaults to `pat-mac`), `SENTRY_PROJECT` (defaults to `patmac-mcp`).
 
 ## Local Development & Testing
 
 ```bash
-npm install
-npm run typecheck
-npm test
-npm run test:coverage
+bun install
+bun run typecheck
+bun run lint            # Biome: format, lint, organize imports (applies fixes)
+bun run test
+bun run test:coverage
 ```
 
-Coverage thresholds are enforced in `vitest.config.ts` and run automatically on pull requests and pushes to `main` via `.github/workflows/ci.yml`.
+Every pull request runs these GitHub Actions checks:
+
+| Check              | Workflow        | What it does                                                                                |
+| ------------------ | --------------- | ------------------------------------------------------------------------------------------- |
+| `Unit tests`       | `tests.yml`     | `bun run test`                                                                              |
+| `Coverage`         | `tests.yml`     | `bun run test:coverage`, failing below the thresholds in `vitest.config.ts`                 |
+| `Type check`       | `typecheck.yml` | `tsc --noEmit`                                                                              |
+| `Biome`            | `biome.yml`     | Applies Biome fixes, pushes them back to the PR branch, then fails on anything it can't fix |
+| `Dependency audit` | `audit.yml`     | `bun audit`, failing on high or critical advisories (also runs weekly)                      |
 
 ## Connect in Gemini
 
