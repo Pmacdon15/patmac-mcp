@@ -38,6 +38,17 @@ The Sentry companion scripts (`scripts/sentry-*.ts`) and workflows (`.github/wor
 
 Optional variables: `SENTRY_ORG` (defaults to `pat-mac`), `SENTRY_PROJECT` (defaults to `patmac-mcp`).
 
+## Local Development & Testing
+
+```bash
+npm install
+npm run typecheck
+npm test
+npm run test:coverage
+```
+
+Coverage thresholds are enforced in `vitest.config.ts` and run automatically on pull requests and pushes to `main` via `.github/workflows/ci.yml`.
+
 ## Connect in Gemini
 
 1. Open **Gemini → Connectors → Add custom connector**.
