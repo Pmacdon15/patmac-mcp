@@ -6,6 +6,7 @@ import {
 	setCorsHeaders,
 	signToken,
 } from '../../lib/oauth.js'
+import { withSentry } from '../../lib/sentry.js'
 
 const AUTH_CODE_TTL_SECONDS = 600 // 10 minutes
 const DEFAULT_SCOPE = 'github:commit offline_access'
@@ -193,7 +194,7 @@ function renderApprovalHtml(
 </html>`
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+async function handler(req: VercelRequest, res: VercelResponse) {
 	setCorsHeaders(req, res, 'GET, POST, OPTIONS')
 
 	if (req.method === 'OPTIONS') {
@@ -309,3 +310,5 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 	res.setHeader('Allow', 'GET, POST, OPTIONS')
 	return res.status(405).json({ error: 'method_not_allowed' })
 }
+
+export default withSentry('oauth/authorize', handler)

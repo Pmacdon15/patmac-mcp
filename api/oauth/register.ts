@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { readRawBody, setCorsHeaders, sha256 } from '../../lib/oauth.js'
+import { withSentry } from '../../lib/sentry.js'
 
 interface ClientRegistrationRequest {
 	redirect_uris?: unknown
@@ -9,7 +10,7 @@ interface ClientRegistrationRequest {
 	scope?: unknown
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+async function handler(req: VercelRequest, res: VercelResponse) {
 	setCorsHeaders(req, res, 'POST, OPTIONS')
 
 	if (req.method === 'OPTIONS') {
@@ -91,3 +92,5 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 		token_endpoint_auth_method: 'none',
 	})
 }
+
+export default withSentry('oauth/register', handler)

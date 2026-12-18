@@ -7,6 +7,7 @@ import {
 	verifyPkceS256,
 	verifyToken,
 } from '../../lib/oauth.js'
+import { withSentry } from '../../lib/sentry.js'
 
 const ACCESS_TOKEN_TTL_SECONDS = 86400 // 1 day
 const REFRESH_TOKEN_TTL_SECONDS = 31536000 // 1 year
@@ -27,7 +28,7 @@ interface RefreshTokenPayload extends SignedTokenPayload {
 	scope: string
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+async function handler(req: VercelRequest, res: VercelResponse) {
 	setCorsHeaders(req, res, 'POST, OPTIONS')
 
 	if (req.method === 'OPTIONS') {
@@ -185,3 +186,5 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 			'Supported grant types are authorization_code and refresh_token.',
 	})
 }
+
+export default withSentry('oauth/token', handler)
