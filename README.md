@@ -1,6 +1,6 @@
 # GitHub Signed Commit & Vercel MCP Server
 
-A minimal, zero-runtime-dependency Vercel serverless MCP server exposing a Streamable HTTP endpoint at `/api/mcp` with stateless OAuth 2.1 authentication (compatible with Gemini custom connectors).
+A minimal Vercel serverless MCP server (its only runtime dependency is the optional Sentry SDK) exposing a Streamable HTTP endpoint at `/api/mcp` with stateless OAuth 2.1 authentication (compatible with Gemini custom connectors).
 
 ## Exposed MCP Tools
 
@@ -25,6 +25,20 @@ Requires `VERCEL_TOKEN` (and optional `VERCEL_TEAM_ID`). GitHub tools continue t
 | `MCP_AUTH_TOKEN` | Yes | Static Bearer secret & OAuth 2.1 HMAC signing key / approval passphrase |
 | `VERCEL_TOKEN` | Optional | Vercel Personal Access Token scoped to your account/team (`pmacdon15`) |
 | `VERCEL_TEAM_ID` | Optional | Default Vercel team ID passed when `teamId` is omitted |
+| `SENTRY_DSN` | Optional | Sends errors, traces and logs to Sentry project `pat-mac/patmac-mcp`. Nothing is sent when unset |
+| `SENTRY_ENVIRONMENT` | Optional | Overrides the Sentry environment (defaults to `VERCEL_ENV`) |
+| `SENTRY_TRACES_SAMPLE_RATE` | Optional | Fraction of requests traced, `0`–`1` (default `1.0`) |
+
+### Sentry
+
+`lib/sentry.ts` initializes `@sentry/node` and every `api/` handler is wrapped with `withSentry`, which:
+
+- records each request as a trace (plus an `mcp.tool` span per MCP tool call),
+- reports uncaught exceptions (returning a JSON 500) and failed MCP tool calls, with the tool name as a tag,
+- sends a Sentry log for each failed tool call,
+- flushes before the function returns so nothing is lost when Vercel freezes it.
+
+Data collection is fully disabled (headers, cookies, query strings, request/response bodies, MCP inputs/outputs, stack-frame local variables), because requests carry bearer tokens, OAuth codes and commit contents.
 
 ## Optional CI, Claude Auto-Fix & Sentry Secrets (GitHub Actions)
 

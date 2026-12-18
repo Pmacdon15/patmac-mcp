@@ -1,3 +1,4 @@
+import { withSentry } from "../../lib/sentry.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import {
   constantTimeEqual,
@@ -188,7 +189,7 @@ function renderApprovalHtml(params: AuthFormParams, errorMessage?: string): stri
 </html>`;
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+async function handler(req: VercelRequest, res: VercelResponse) {
   setCorsHeaders(req, res, "GET, POST, OPTIONS");
 
   if (req.method === "OPTIONS") {
@@ -289,3 +290,5 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("Allow", "GET, POST, OPTIONS");
   return res.status(405).json({ error: "method_not_allowed" });
 }
+
+export default withSentry("oauth/authorize", handler);

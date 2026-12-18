@@ -7,7 +7,9 @@
     "typecheck": "tsc --noEmit",
     "dev": "vercel dev"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@sentry/node": "^11.28.0"
+  },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@vercel/node": "^5.0.0",

@@ -1,3 +1,4 @@
+import { Sentry, captureError, withSentry } from "../lib/sentry.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import {
   constantTimeEqual,
@@ -522,38 +523,10 @@ async function handleRpcMessage(
           ? (params.arguments as Record<string, unknown>)
           : {};
 
-      try {
-        if (VERCEL_TOOL_NAMES.has(toolName)) {
-          const result = await handleVercelTool(toolName, args);
-          return jsonRpcResult(id, toolTextResult(result));
-        }
-
-        const githubToken = process.env.GITHUB_TOKEN;
-        if (!githubToken) {
-          return jsonRpcResult(
-            id,
-            toolTextResult("Server misconfigured: GITHUB_TOKEN is not set.", true)
-          );
-        }
-
-        if (toolName === "get_branch_head") {
-          const owner = assertNonEmptyString(args.owner, "owner");
-          const repo = assertNonEmptyString(args.repo, "repo");
-          const branch = assertNonEmptyString(args.branch, "branch");
-          const head = await fetchBranchHead(owner, repo, branch, githubToken);
-          return jsonRpcResult(id, toolTextResult(head));
-        }
-
-        if (toolName === "commit_signed_files") {
-          const commit = await commitSignedFiles(args, githubToken);
-          return jsonRpcResult(id, toolTextResult(commit));
-        }
-
-        return jsonRpcError(id, -32602, `Unknown tool: ${toolName}`);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        return jsonRpcResult(id, toolTextResult(message, true));
-      }
+      return Sentry.startSpan(
+        { name: `tools/call ${toolName}`, op: "mcp.tool", attributes: { "mcp.tool.name": toolName } },
+        () => callTool(id, toolName, args)
+      );
     }
 
     default: {
@@ -562,6 +535,47 @@ async function handleRpcMessage(
       }
       return jsonRpcError(id, -32601, `Method not found: ${msg.method}`);
     }
+  }
+}
+
+async function callTool(
+  id: string | number | null,
+  toolName: string,
+  args: Record<string, unknown>
+): Promise<JsonRpcResponse> {
+  try {
+    if (VERCEL_TOOL_NAMES.has(toolName)) {
+      const result = await handleVercelTool(toolName, args);
+      return jsonRpcResult(id, toolTextResult(result));
+    }
+
+    const githubToken = process.env.GITHUB_TOKEN;
+    if (!githubToken) {
+      return jsonRpcResult(
+        id,
+        toolTextResult("Server misconfigured: GITHUB_TOKEN is not set.", true)
+      );
+    }
+
+    if (toolName === "get_branch_head") {
+      const owner = assertNonEmptyString(args.owner, "owner");
+      const repo = assertNonEmptyString(args.repo, "repo");
+      const branch = assertNonEmptyString(args.branch, "branch");
+      const head = await fetchBranchHead(owner, repo, branch, githubToken);
+      return jsonRpcResult(id, toolTextResult(head));
+    }
+
+    if (toolName === "commit_signed_files") {
+      const commit = await commitSignedFiles(args, githubToken);
+      return jsonRpcResult(id, toolTextResult(commit));
+    }
+
+    return jsonRpcError(id, -32602, `Unknown tool: ${toolName}`);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    captureError(err, { "mcp.tool.name": toolName });
+    Sentry.logger.warn("MCP tool call failed", { tool: toolName, error: message });
+    return jsonRpcResult(id, toolTextResult(message, true));
   }
 }
 
@@ -584,7 +598,7 @@ async function parseRequestBody(req: VercelRequest): Promise<unknown> {
   return JSON.parse(raw);
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+async function handler(req: VercelRequest, res: VercelResponse) {
   setCorsHeaders(req, res, "POST, OPTIONS");
 
   if (req.method === "OPTIONS") {
@@ -645,3 +659,5 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   return res.status(200).json(response);
 }
+
+export default withSentry("mcp", handler);

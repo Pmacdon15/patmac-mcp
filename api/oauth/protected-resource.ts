@@ -1,7 +1,8 @@
+import { withSentry } from "../../lib/sentry.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { getBaseUrl, setCorsHeaders } from "../../lib/oauth.js";
 
-export default function handler(req: VercelRequest, res: VercelResponse) {
+function handler(req: VercelRequest, res: VercelResponse) {
   setCorsHeaders(req, res, "GET, OPTIONS");
 
   if (req.method === "OPTIONS") {
@@ -24,3 +25,5 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
     scopes_supported: ["github:commit", "offline_access"],
   });
 }
+
+export default withSentry("oauth/protected-resource", handler);

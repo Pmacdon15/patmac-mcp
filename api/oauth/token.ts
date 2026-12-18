@@ -1,3 +1,4 @@
+import { withSentry } from "../../lib/sentry.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import {
   parseFlexibleBody,
@@ -27,7 +28,7 @@ interface RefreshTokenPayload extends SignedTokenPayload {
   scope: string;
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+async function handler(req: VercelRequest, res: VercelResponse) {
   setCorsHeaders(req, res, "POST, OPTIONS");
 
   if (req.method === "OPTIONS") {
@@ -175,3 +176,5 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     error_description: "Supported grant types are authorization_code and refresh_token.",
   });
 }
+
+export default withSentry("oauth/token", handler);
