@@ -1,5 +1,10 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import {
+  constantTimeEqual,
+  getBaseUrl,
+  setCorsHeaders,
+  verifyToken,
+} from "../lib/oauth.js";
 
 const GITHUB_GRAPHQL_URL = "https://api.github.com/graphql";
 const MCP_PROTOCOL_VERSION = "2025-03-26";
@@ -161,29 +166,37 @@ const TOOLS = [
   },
 ] as const;
 
-function sha256(value: string): Buffer {
-  return createHash("sha256").update(value, "utf8").digest();
-}
-
-function isAuthorized(req: VercelRequest, expectedToken: string): boolean {
+function checkAuth(
+  req: VercelRequest,
+  expectedToken: string
+): "missing" | "invalid" | "valid" {
   const header = req.headers.authorization;
   if (typeof header !== "string") {
-    return false;
+    return "missing";
   }
 
   const match = header.match(/^Bearer\s+(.+)$/i);
   if (!match) {
-    return false;
+    return "invalid";
   }
 
   const providedToken = match[1].trim();
   if (!providedToken) {
-    return false;
+    return "missing";
   }
 
-  // Hash both sides to fixed-length 32-byte digests so timingSafeEqual
-  // never throws on length mismatch and does not leak secret length.
-  return timingSafeEqual(sha256(providedToken), sha256(expectedToken));
+  // Accept raw static MCP_AUTH_TOKEN (CLI/curl compatibility)
+  if (constantTimeEqual(providedToken, expectedToken)) {
+    return "valid";
+  }
+
+  // Accept valid HMAC-signed OAuth access_token
+  const oauthPayload = verifyToken(providedToken, expectedToken, "access");
+  if (oauthPayload) {
+    return "valid";
+  }
+
+  return "invalid";
 }
 
 function normalizeBranch(branch: string): string {
@@ -560,9 +573,7 @@ async function parseRequestBody(req: VercelRequest): Promise<unknown> {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, Mcp-Session-Id");
+  setCorsHeaders(req, res, "POST, OPTIONS");
 
   if (req.method === "OPTIONS") {
     return res.status(204).end();
@@ -582,8 +593,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     );
   }
 
-  if (!isAuthorized(req, expectedToken)) {
-    res.setHeader("WWW-Authenticate", 'Bearer realm="mcp"');
+  const authState = checkAuth(req, expectedToken);
+  if (authState !== "valid") {
+    const baseUrl = getBaseUrl(req);
+    const baseChallenge = `Bearer realm="${SERVER_NAME}", resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`;
+    const wwwAuth =
+      authState === "invalid"
+        ? `${baseChallenge}, error="invalid_token"`
+        : baseChallenge;
+    res.setHeader("WWW-Authenticate", wwwAuth);
     return res.status(401).json(jsonRpcError(null, -32001, "Unauthorized"));
   }
 
