@@ -1,10 +1,12 @@
 {
   "name": "github-signed-commit-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Minimal Streamable HTTP MCP server on Vercel for GitHub-signed (Verified) commits via createCommitOnBranch.",
+  "description": "Minimal Streamable HTTP MCP server on Vercel for GitHub-signed (Verified) commits and Vercel management.",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "dev": "vercel dev"
   },
   "dependencies": {
@@ -13,7 +15,9 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@vercel/node": "^5.0.0",
-    "typescript": "^5.7.0"
+    "@vitest/coverage-v8": "^2.1.8",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.8"
   },
   "engines": {
     "node": ">=20"
