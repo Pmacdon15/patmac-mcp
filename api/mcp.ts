@@ -62,10 +62,10 @@ interface CreateCommitResult {
     commit: {
       oid: string;
       url: string;
-      verification: {
+      signature: {
         isValid: boolean;
-        reason: string;
         state: string;
+        wasSignedByGitHub: boolean;
       } | null;
     };
   };
@@ -330,7 +330,7 @@ async function commitSignedFiles(
 ): Promise<{
   oid: string;
   url: string;
-  verification: { isValid: boolean; reason: string; state: string } | null;
+  signature: { isValid: boolean; state: string; wasSignedByGitHub: boolean } | null;
 }> {
   const owner = assertNonEmptyString(args.owner, "owner");
   const repo = assertNonEmptyString(args.repo, "repo");
@@ -406,10 +406,10 @@ async function commitSignedFiles(
         commit {
           oid
           url
-          verification {
+          signature {
             isValid
-            reason
             state
+            wasSignedByGitHub
           }
         }
       }
@@ -438,7 +438,7 @@ async function commitSignedFiles(
   return {
     oid: commit.oid,
     url: commit.url,
-    verification: commit.verification,
+    signature: commit.signature,
   };
 }
 
