@@ -1,0 +1,19 @@
+{
+  "name": "github-signed-commit-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Minimal Streamable HTTP MCP server on Vercel for GitHub-signed (Verified) commits via createCommitOnBranch.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dev": "vercel dev"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@vercel/node": "^5.0.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
