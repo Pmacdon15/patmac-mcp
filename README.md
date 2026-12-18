@@ -54,6 +54,10 @@ The Sentry companion scripts (`scripts/sentry-*.ts`) and workflows (`.github/wor
 
 Optional variables: `SENTRY_ORG` (defaults to `pat-mac`), `SENTRY_PROJECT` (defaults to `patmac-mcp`).
 
+### Handing an issue to Claude
+
+Add the `claude` label to an issue, or open a new issue with it, and `.github/workflows/claude.yml` has Claude fix it on a `claude/issue-<number>` branch with verified commits, then open a pull request that closes the issue, assigned to Pmacdon15. Only a label added by Pmacdon15 starts a run: if anyone else adds it, the workflow takes it off again and comments. `scripts/sentry-poll.ts` dispatches the same workflow for the issues it opens. Without the `CLAUDE_CODE_OAUTH_TOKEN` secret the workflow skips Claude and passes.
+
 ## Local Development & Testing
 
 ```bash
