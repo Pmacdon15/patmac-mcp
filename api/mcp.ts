@@ -5,11 +5,16 @@ import {
   setCorsHeaders,
   verifyToken,
 } from "../lib/oauth.js";
+import {
+  VERCEL_TOOL_NAMES,
+  VERCEL_TOOLS,
+  handleVercelTool,
+} from "../lib/vercel.js";
 
 const GITHUB_GRAPHQL_URL = "https://api.github.com/graphql";
 const MCP_PROTOCOL_VERSION = "2025-03-26";
 const SERVER_NAME = "github-signed-commit-mcp";
-const SERVER_VERSION = "1.0.0";
+const SERVER_VERSION = "1.1.0";
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -71,7 +76,7 @@ interface CreateCommitResult {
   };
 }
 
-const TOOLS = [
+const GITHUB_TOOLS = [
   {
     name: "commit_signed_files",
     description:
@@ -165,6 +170,8 @@ const TOOLS = [
     },
   },
 ] as const;
+
+const TOOLS = [...GITHUB_TOOLS, ...VERCEL_TOOLS] as const;
 
 function checkAuth(
   req: VercelRequest,
@@ -508,22 +515,27 @@ async function handleRpcMessage(
     }
 
     case "tools/call": {
-      const githubToken = process.env.GITHUB_TOKEN;
-      if (!githubToken) {
-        return jsonRpcResult(
-          id,
-          toolTextResult("Server misconfigured: GITHUB_TOKEN is not set.", true)
-        );
-      }
-
       const params = msg.params ?? {};
-      const toolName = params.name;
+      const toolName = String(params.name ?? "");
       const args =
         params.arguments && typeof params.arguments === "object"
           ? (params.arguments as Record<string, unknown>)
           : {};
 
       try {
+        if (VERCEL_TOOL_NAMES.has(toolName)) {
+          const result = await handleVercelTool(toolName, args);
+          return jsonRpcResult(id, toolTextResult(result));
+        }
+
+        const githubToken = process.env.GITHUB_TOKEN;
+        if (!githubToken) {
+          return jsonRpcResult(
+            id,
+            toolTextResult("Server misconfigured: GITHUB_TOKEN is not set.", true)
+          );
+        }
+
         if (toolName === "get_branch_head") {
           const owner = assertNonEmptyString(args.owner, "owner");
           const repo = assertNonEmptyString(args.repo, "repo");
@@ -537,7 +549,7 @@ async function handleRpcMessage(
           return jsonRpcResult(id, toolTextResult(commit));
         }
 
-        return jsonRpcError(id, -32602, `Unknown tool: ${String(toolName)}`);
+        return jsonRpcError(id, -32602, `Unknown tool: ${toolName}`);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         return jsonRpcResult(id, toolTextResult(message, true));
