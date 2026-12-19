@@ -10,6 +10,11 @@ import {
 	setCorsHeaders,
 	verifyToken,
 } from '../lib/oauth.js'
+import {
+	handleSearchConsoleTool,
+	SEARCH_CONSOLE_TOOL_NAMES,
+	SEARCH_CONSOLE_TOOLS,
+} from '../lib/search-console.js'
 import { captureError, Sentry, withSentry } from '../lib/sentry.js'
 import {
 	handleVercelTool,
@@ -184,7 +189,12 @@ const GITHUB_TOOLS = [
 	},
 ] as const
 
-const TOOLS = [...GITHUB_TOOLS, ...GITHUB_REPO_TOOLS, ...VERCEL_TOOLS] as const
+const TOOLS = [
+	...GITHUB_TOOLS,
+	...GITHUB_REPO_TOOLS,
+	...VERCEL_TOOLS,
+	...SEARCH_CONSOLE_TOOLS,
+] as const
 
 function checkAuth(
 	req: VercelRequest,
@@ -595,6 +605,11 @@ async function callTool(
 	try {
 		if (VERCEL_TOOL_NAMES.has(toolName)) {
 			const result = await handleVercelTool(toolName, args)
+			return jsonRpcResult(id, toolTextResult(result))
+		}
+
+		if (SEARCH_CONSOLE_TOOL_NAMES.has(toolName)) {
+			const result = await handleSearchConsoleTool(toolName, args)
 			return jsonRpcResult(id, toolTextResult(result))
 		}
 
