@@ -171,7 +171,9 @@ describe('api/mcp', () => {
 		expect(toolNames).toContain('commit_signed_files')
 		expect(toolNames).toContain('get_branch_head')
 		expect(toolNames).toContain('vercel_list_projects')
-		expect(toolNames).toHaveLength(22)
+		expect(toolNames).toContain('archive_repository')
+		expect(toolNames).toContain('unarchive_repository')
+		expect(toolNames).toHaveLength(24)
 
 		const unknownTool = createMockRes()
 		await mcpHandler(
@@ -417,5 +419,61 @@ describe('api/mcp', () => {
 		expect(noToken.state.body).toMatchObject({
 			result: { isError: true },
 		})
+	})
+
+	it('executes archive_repository through tools/call with GITHUB_TOKEN', async () => {
+		const fetchMock = vi.mocked(fetch)
+		fetchMock
+			.mockResolvedValueOnce(
+				makeFetchResponse({
+					full_name: 'Pmacdon15/patmac.org',
+					html_url: 'https://github.com/Pmacdon15/patmac.org',
+					archived: false,
+				}),
+			)
+			.mockResolvedValueOnce(
+				makeFetchResponse({
+					full_name: 'Pmacdon15/patmac.org',
+					html_url: 'https://github.com/Pmacdon15/patmac.org',
+					archived: true,
+				}),
+			)
+
+		const res = createMockRes()
+		await mcpHandler(
+			createMockReq({
+				method: 'POST',
+				headers: authHeaders(),
+				body: {
+					jsonrpc: '2.0',
+					id: 9,
+					method: 'tools/call',
+					params: {
+						name: 'archive_repository',
+						arguments: {
+							owner: 'Pmacdon15',
+							repo: 'patmac.org',
+							confirm: 'Pmacdon15/patmac.org',
+						},
+					},
+				},
+			}),
+			res.res,
+		)
+
+		const body = res.state.body as {
+			result: { isError?: boolean; content: Array<{ text: string }> }
+		}
+		expect(body.result.isError).toBeFalsy()
+		expect(JSON.parse(body.result.content[0].text)).toEqual({
+			repository: 'Pmacdon15/patmac.org',
+			url: 'https://github.com/Pmacdon15/patmac.org',
+			archived: true,
+			changed: true,
+		})
+		const patchInit = fetchMock.mock.calls[1][1] ?? {}
+		expect(
+			(patchInit.headers as Record<string, string>).Authorization,
+		).toBe('Bearer ghp_test_token')
 	})
 })
