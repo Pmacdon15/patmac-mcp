@@ -9,6 +9,13 @@ A minimal Vercel serverless MCP server (its only runtime dependency is the optio
 - `commit_signed_files` — Creates a GitHub-signed (**Verified**) commit via GraphQL `createCommitOnBranch`. Returns `{ oid, url, signature: { isValid, state, wasSignedByGitHub } }`.
 - `get_branch_head` — Returns the current HEAD commit OID and message for a branch.
 
+### GitHub (Repository Archiving)
+
+- `archive_repository` — Archives a repository (makes it read-only). Takes `owner`, `repo` and `confirm`, which must be exactly `owner/repo`. Returns `{ repository, url, archived, changed }`; `changed` is `false` when the repository was already archived.
+- `unarchive_repository` — Reverses `archive_repository`, with the same arguments and result.
+
+Both need `GITHUB_TOKEN` to have **Administration: Read and write** on the repository being archived. Without it GitHub returns 403 and the tool says which permission is missing.
+
 ### Vercel (Projects, Env Vars, Domains, DNS, Deployments)
 
 Requires `VERCEL_TOKEN` (and optional `VERCEL_TEAM_ID`). GitHub tools continue to work if `VERCEL_TOKEN` is unset.
@@ -21,15 +28,15 @@ Requires `VERCEL_TOKEN` (and optional `VERCEL_TEAM_ID`). GitHub tools continue t
 
 ## Environment Variables (Vercel)
 
-| Variable                    | Required               | Purpose                                                                                                                           |
-| --------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `GITHUB_TOKEN`              | Yes (for GitHub tools) | Fine-grained PAT (`Metadata: Read`, `Contents: Write`, plus `Workflows: Read and write` if pushing `.github/workflows/*` via MCP) |
-| `MCP_AUTH_TOKEN`            | Yes                    | Static Bearer secret & OAuth 2.1 HMAC signing key / approval passphrase                                                           |
-| `VERCEL_TOKEN`              | Optional               | Vercel Personal Access Token scoped to your account/team (`pmacdon15`)                                                            |
-| `VERCEL_TEAM_ID`            | Optional               | Default Vercel team ID passed when `teamId` is omitted                                                                            |
-| `SENTRY_DSN`                | Optional               | Sends errors, traces and logs to Sentry project `pat-mac/patmac-mcp`. Nothing is sent when unset                                  |
-| `SENTRY_ENVIRONMENT`        | Optional               | Overrides the Sentry environment (defaults to `VERCEL_ENV`)                                                                       |
-| `SENTRY_TRACES_SAMPLE_RATE` | Optional               | Fraction of requests traced, `0`–`1` (default `1.0`)                                                                              |
+| Variable                    | Required               | Purpose                                                                                                                                                                                                                   |
+| --------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_TOKEN`              | Yes (for GitHub tools) | Fine-grained PAT (`Metadata: Read`, `Contents: Write`, plus `Workflows: Read and write` if pushing `.github/workflows/*` via MCP, and `Administration: Read and write` for `archive_repository` / `unarchive_repository`) |
+| `MCP_AUTH_TOKEN`            | Yes                    | Static Bearer secret & OAuth 2.1 HMAC signing key / approval passphrase                                                                                                                                                   |
+| `VERCEL_TOKEN`              | Optional               | Vercel Personal Access Token scoped to your account/team (`pmacdon15`)                                                                                                                                                    |
+| `VERCEL_TEAM_ID`            | Optional               | Default Vercel team ID passed when `teamId` is omitted                                                                                                                                                                    |
+| `SENTRY_DSN`                | Optional               | Sends errors, traces and logs to Sentry project `pat-mac/patmac-mcp`. Nothing is sent when unset                                                                                                                          |
+| `SENTRY_ENVIRONMENT`        | Optional               | Overrides the Sentry environment (defaults to `VERCEL_ENV`)                                                                                                                                                               |
+| `SENTRY_TRACES_SAMPLE_RATE` | Optional               | Fraction of requests traced, `0`–`1` (default `1.0`)                                                                                                                                                                      |
 
 ### Sentry
 

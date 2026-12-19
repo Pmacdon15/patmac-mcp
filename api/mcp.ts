@@ -1,5 +1,10 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import {
+	GITHUB_REPO_TOOL_NAMES,
+	GITHUB_REPO_TOOLS,
+	handleGithubRepoTool,
+} from '../lib/github-repos.js'
+import {
 	constantTimeEqual,
 	getBaseUrl,
 	setCorsHeaders,
@@ -179,7 +184,7 @@ const GITHUB_TOOLS = [
 	},
 ] as const
 
-const TOOLS = [...GITHUB_TOOLS, ...VERCEL_TOOLS] as const
+const TOOLS = [...GITHUB_TOOLS, ...GITHUB_REPO_TOOLS, ...VERCEL_TOOLS] as const
 
 function checkAuth(
 	req: VercelRequest,
@@ -610,6 +615,15 @@ async function callTool(
 			const branch = assertNonEmptyString(args.branch, 'branch')
 			const head = await fetchBranchHead(owner, repo, branch, githubToken)
 			return jsonRpcResult(id, toolTextResult(head))
+		}
+
+		if (GITHUB_REPO_TOOL_NAMES.has(toolName)) {
+			const result = await handleGithubRepoTool(
+				toolName,
+				args,
+				githubToken,
+			)
+			return jsonRpcResult(id, toolTextResult(result))
 		}
 
 		if (toolName === 'commit_signed_files') {
