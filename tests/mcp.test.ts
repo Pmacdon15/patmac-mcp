@@ -173,7 +173,8 @@ describe('api/mcp', () => {
 		expect(toolNames).toContain('vercel_list_projects')
 		expect(toolNames).toContain('archive_repository')
 		expect(toolNames).toContain('unarchive_repository')
-		expect(toolNames).toHaveLength(24)
+		expect(toolNames).toContain('search_console_list_sites')
+		expect(toolNames).toHaveLength(28)
 
 		const unknownTool = createMockRes()
 		await mcpHandler(
@@ -475,5 +476,39 @@ describe('api/mcp', () => {
 		expect(
 			(patchInit.headers as Record<string, string>).Authorization,
 		).toBe('Bearer ghp_test_token')
+	})
+
+	it('routes search_console_* tools without needing GITHUB_TOKEN', async () => {
+		delete process.env.GITHUB_TOKEN
+		delete process.env.GOOGLE_CLIENT_ID
+		delete process.env.GOOGLE_CLIENT_SECRET
+		delete process.env.GOOGLE_REFRESH_TOKEN
+
+		const res = createMockRes()
+		await mcpHandler(
+			createMockReq({
+				method: 'POST',
+				headers: authHeaders(),
+				body: {
+					jsonrpc: '2.0',
+					id: 10,
+					method: 'tools/call',
+					params: {
+						name: 'search_console_list_sites',
+						arguments: {},
+					},
+				},
+			}),
+			res.res,
+		)
+
+		const body = res.state.body as {
+			result: { isError?: boolean; content: Array<{ text: string }> }
+		}
+		expect(body.result.isError).toBe(true)
+		expect(body.result.content[0].text).toContain(
+			'Search Console is not configured: set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN',
+		)
+		expect(fetch).not.toHaveBeenCalled()
 	})
 })

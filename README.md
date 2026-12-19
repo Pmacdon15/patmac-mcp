@@ -16,6 +16,15 @@ A minimal Vercel serverless MCP server (its only runtime dependency is the optio
 
 Both need `GITHUB_TOKEN` to have **Administration: Read and write** on the repository being archived. Without it GitHub returns 403 and the tool says which permission is missing.
 
+### Google Search Console (read-only)
+
+Requires `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REFRESH_TOKEN` (see [Search Console setup](#search-console-setup)). Other tools keep working when they're unset.
+
+- `search_console_list_sites` — Every property the Google account can see, with its exact `siteUrl`.
+- `search_console_search_analytics` — Clicks, impressions, CTR and position, by query, page, date, country, device or search appearance, with filters. Defaults to the 28 days ending yesterday.
+- `search_console_inspect_url` — Index status, coverage, last crawl and canonical for one URL.
+- `search_console_list_sitemaps` — Submitted sitemaps with their errors and warnings.
+
 ### Vercel (Projects, Env Vars, Domains, DNS, Deployments)
 
 Requires `VERCEL_TOKEN` (and optional `VERCEL_TEAM_ID`). GitHub tools continue to work if `VERCEL_TOKEN` is unset.
@@ -37,6 +46,21 @@ Requires `VERCEL_TOKEN` (and optional `VERCEL_TEAM_ID`). GitHub tools continue t
 | `SENTRY_DSN`                | Optional               | Sends errors, traces and logs to Sentry project `pat-mac/patmac-mcp`. Nothing is sent when unset                                                                                                                          |
 | `SENTRY_ENVIRONMENT`        | Optional               | Overrides the Sentry environment (defaults to `VERCEL_ENV`)                                                                                                                                                               |
 | `SENTRY_TRACES_SAMPLE_RATE` | Optional               | Fraction of requests traced, `0`–`1` (default `1.0`)                                                                                                                                                                      |
+| `GOOGLE_CLIENT_ID`          | Optional               | Google OAuth client ID that issued `GOOGLE_REFRESH_TOKEN` (Search Console tools)                                                                                                                                          |
+| `GOOGLE_CLIENT_SECRET`      | Optional               | That OAuth client's secret                                                                                                                                                                                                |
+| `GOOGLE_REFRESH_TOKEN`      | Optional               | Refresh token for your Google account with the `webmasters.readonly` scope                                                                                                                                                |
+
+### Search Console setup
+
+The server has one owner, so it reads Search Console with one Google refresh token for your own Google account instead of signing each caller in to Google. Callers are still checked by the MCP endpoint's own auth (`MCP_AUTH_TOKEN` / OAuth) first.
+
+1. **Google Cloud**, in the project that holds your OAuth client: enable the **Google Search Console API**, add the scope `https://www.googleapis.com/auth/webmasters.readonly` on the consent screen (Data access), and set the app's publishing status to **In production** (in Testing, Google expires refresh tokens after 7 days).
+2. On that **Web application** OAuth client, add `https://developers.google.com/oauthplayground` as an authorized redirect URI.
+3. Open the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground), open the gear menu, tick **Use your own OAuth credentials** and enter the client ID and secret. In step 1 enter the scope `https://www.googleapis.com/auth/webmasters.readonly`, press **Authorize APIs**, sign in with the Google account that owns your Search Console properties and allow access. In step 2 press **Exchange authorization code for tokens** and copy the **refresh token**.
+4. In this Vercel project, set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REFRESH_TOKEN` (Production, plus Preview if you test there) and redeploy.
+5. Optional: remove the Playground redirect URI again. The refresh token keeps working.
+
+If a tool says Google refused the refresh token, repeat steps 3 and 4.
 
 ### Sentry
 
