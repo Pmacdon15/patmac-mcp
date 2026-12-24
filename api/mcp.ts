@@ -1,5 +1,10 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import {
+	COLAB_TOOL_NAMES,
+	COLAB_TOOLS,
+	handleColabTool,
+} from '../lib/colab.js'
+import {
 	GITHUB_REPO_TOOL_NAMES,
 	GITHUB_REPO_TOOLS,
 	handleGithubRepoTool,
@@ -194,6 +199,7 @@ const TOOLS = [
 	...GITHUB_REPO_TOOLS,
 	...VERCEL_TOOLS,
 	...SEARCH_CONSOLE_TOOLS,
+	...COLAB_TOOLS,
 ] as const
 
 function checkAuth(
@@ -610,6 +616,11 @@ async function callTool(
 
 		if (SEARCH_CONSOLE_TOOL_NAMES.has(toolName)) {
 			const result = await handleSearchConsoleTool(toolName, args)
+			return jsonRpcResult(id, toolTextResult(result))
+		}
+
+		if (COLAB_TOOL_NAMES.has(toolName)) {
+			const result = await handleColabTool(toolName, args)
 			return jsonRpcResult(id, toolTextResult(result))
 		}
 
