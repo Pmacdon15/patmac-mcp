@@ -174,7 +174,9 @@ describe('api/mcp', () => {
 		expect(toolNames).toContain('archive_repository')
 		expect(toolNames).toContain('unarchive_repository')
 		expect(toolNames).toContain('search_console_list_sites')
-		expect(toolNames).toHaveLength(28)
+		expect(toolNames).toContain('colab_get_subscription')
+		expect(toolNames).toContain('colab_execute_code')
+		expect(toolNames).toHaveLength(38)
 
 		const unknownTool = createMockRes()
 		await mcpHandler(
@@ -508,6 +510,44 @@ describe('api/mcp', () => {
 		expect(body.result.isError).toBe(true)
 		expect(body.result.content[0].text).toContain(
 			'Search Console is not configured: set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN',
+		)
+		expect(fetch).not.toHaveBeenCalled()
+	})
+
+	it('routes colab_* tools without needing GITHUB_TOKEN', async () => {
+		delete process.env.GITHUB_TOKEN
+		delete process.env.GOOGLE_CLIENT_ID
+		delete process.env.GOOGLE_CLIENT_SECRET
+		delete process.env.GOOGLE_REFRESH_TOKEN
+		delete process.env.COLAB_CLIENT_ID
+		delete process.env.COLAB_CLIENT_SECRET
+		delete process.env.COLAB_REFRESH_TOKEN
+		delete process.env.COLAB_QUOTA_PROJECT
+
+		const res = createMockRes()
+		await mcpHandler(
+			createMockReq({
+				method: 'POST',
+				headers: authHeaders(),
+				body: {
+					jsonrpc: '2.0',
+					id: 11,
+					method: 'tools/call',
+					params: {
+						name: 'colab_get_subscription',
+						arguments: {},
+					},
+				},
+			}),
+			res.res,
+		)
+
+		const body = res.state.body as {
+			result: { isError?: boolean; content: Array<{ text: string }> }
+		}
+		expect(body.result.isError).toBe(true)
+		expect(body.result.content[0].text).toContain(
+			'Google Colab is not configured:',
 		)
 		expect(fetch).not.toHaveBeenCalled()
 	})
