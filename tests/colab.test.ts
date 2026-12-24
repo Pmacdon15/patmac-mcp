@@ -32,7 +32,8 @@ function mcpJsonResult(data: unknown, isError = false): Response {
 		result: {
 			content: [
 				{
-					text: typeof data === 'string' ? data : JSON.stringify(data),
+					text:
+						typeof data === 'string' ? data : JSON.stringify(data),
 					type: 'text',
 				},
 			],
@@ -189,7 +190,9 @@ describe('lib/colab', () => {
 		).rejects.toThrow(/token exchange failed \(HTTP 400\): Unauthorized/)
 
 		fetchMock.mockResolvedValueOnce(
-			tokenResponse({ scope: 'https://www.googleapis.com/auth/webmasters.readonly' }),
+			tokenResponse({
+				scope: 'https://www.googleapis.com/auth/webmasters.readonly',
+			}),
 		)
 		await expect(
 			handleColabTool('colab_get_subscription', {}),
@@ -327,10 +330,9 @@ describe('lib/colab', () => {
 			)
 			.mockResolvedValueOnce(mcpJsonResult('plain output'))
 			.mockResolvedValueOnce(
-				makeFetchResponse(
-					'event: ping\n\n',
-					{ contentType: 'text/event-stream' },
-				),
+				makeFetchResponse('event: ping\n\n', {
+					contentType: 'text/event-stream',
+				}),
 			)
 
 		expect(await handleColabTool('colab_get_subscription', {})).toEqual({

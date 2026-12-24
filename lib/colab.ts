@@ -241,10 +241,7 @@ function optionalString(
 	return requireString(value, field, max)
 }
 
-function requireObject(
-	value: unknown,
-	field: string,
-): Record<string, unknown> {
+function requireObject(value: unknown, field: string): Record<string, unknown> {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) {
 		throw new Error(`Invalid or missing required object field: ${field}`)
 	}
@@ -398,9 +395,7 @@ function parseUpstreamPayload(
 	return JSON.parse(raw) as UpstreamRpcResponse
 }
 
-function unwrapToolResult(
-	result: UpstreamRpcResponse['result'],
-): unknown {
+function unwrapToolResult(result: UpstreamRpcResponse['result']): unknown {
 	if (!result) return {}
 	const textItems = (result.content ?? [])
 		.filter((item) => item.type === 'text' && typeof item.text === 'string')
@@ -543,7 +538,9 @@ export async function handleColabTool(
 		case 'colab_execute_code': {
 			const code = args.code
 			if (typeof code !== 'string' || code.trim().length === 0) {
-				throw new Error('Invalid or missing required string field: code')
+				throw new Error(
+					'Invalid or missing required string field: code',
+				)
 			}
 			const hasSession = args.session !== undefined
 			const hasRuntime = args.runtime !== undefined

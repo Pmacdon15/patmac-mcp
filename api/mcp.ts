@@ -1,9 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import {
-	COLAB_TOOL_NAMES,
-	COLAB_TOOLS,
-	handleColabTool,
-} from '../lib/colab.js'
+import { COLAB_TOOL_NAMES, COLAB_TOOLS, handleColabTool } from '../lib/colab.js'
 import {
 	GITHUB_REPO_TOOL_NAMES,
 	GITHUB_REPO_TOOLS,
