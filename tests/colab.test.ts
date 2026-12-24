@@ -249,6 +249,12 @@ describe('lib/colab', () => {
 			}),
 		).toEqual({})
 
+		expect(JSON.parse(String(callInit(2).body)).params).toEqual({
+			arguments: {
+				name: 'runtimes/r1',
+			},
+			name: 'get_runtime',
+		})
 		expect(JSON.parse(String(callInit(3).body)).params).toEqual({
 			arguments: {
 				requestId: 'req-123',
@@ -256,12 +262,30 @@ describe('lib/colab', () => {
 			},
 			name: 'create_runtime',
 		})
+		expect(JSON.parse(String(callInit(4).body)).params).toEqual({
+			arguments: {
+				name: 'runtimes/r2',
+			},
+			name: 'delete_runtime',
+		})
+		expect(JSON.parse(String(callInit(5).body)).params).toEqual({
+			arguments: {
+				parent: 'runtimes/r1',
+			},
+			name: 'list_sessions',
+		})
 		expect(JSON.parse(String(callInit(6).body)).params).toEqual({
 			arguments: {
-				runtime: 'runtimes/r1',
+				parent: 'runtimes/r1',
 				sessionId: 's1',
 			},
 			name: 'create_session',
+		})
+		expect(JSON.parse(String(callInit(7).body)).params).toEqual({
+			arguments: {
+				name: 'runtimes/r1/sessions/s1',
+			},
+			name: 'delete_session',
 		})
 	})
 

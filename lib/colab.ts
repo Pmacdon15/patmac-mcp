@@ -501,7 +501,7 @@ export async function handleColabTool(
 
 		case 'colab_get_runtime':
 			return callColabMcp('get_runtime', {
-				runtime: requireString(args.runtime, 'runtime'),
+				name: requireString(args.runtime, 'runtime'),
 			})
 
 		case 'colab_create_runtime': {
@@ -514,25 +514,25 @@ export async function handleColabTool(
 
 		case 'colab_delete_runtime':
 			return callColabMcp('delete_runtime', {
-				runtime: requireString(args.runtime, 'runtime'),
+				name: requireString(args.runtime, 'runtime'),
 			})
 
 		case 'colab_list_sessions':
 			return callColabMcp('list_sessions', {
-				runtime: requireString(args.runtime, 'runtime'),
+				parent: requireString(args.runtime, 'runtime'),
 			})
 
 		case 'colab_create_session': {
 			const sessionId = optionalString(args.sessionId, 'sessionId', 256)
 			return callColabMcp('create_session', {
-				runtime: requireString(args.runtime, 'runtime'),
+				parent: requireString(args.runtime, 'runtime'),
 				...(sessionId ? { sessionId } : {}),
 			})
 		}
 
 		case 'colab_delete_session':
 			return callColabMcp('delete_session', {
-				session: requireString(args.session, 'session'),
+				name: requireString(args.session, 'session'),
 			})
 
 		case 'colab_execute_code': {
