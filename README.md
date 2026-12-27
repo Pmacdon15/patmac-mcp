@@ -324,6 +324,8 @@ How it runs:
 - **`claude.yml`** fixes the issue on a `claude/issue-<number>` branch with verified commits and opens a draft pull request that closes it, or comments why there's nothing to fix and closes the issue as not planned. A later job notes the outcome on the Sentry issue. Adding the `claude` label by hand starts it too, but only a label added by the account in `OWNER_LOGIN` counts; if anyone else adds it, the workflow removes it and comments. Commenting `@claude ...` on an issue or PR starts a follow-up run, for the owner, members and collaborators only. Without `CLAUDE_CODE_OAUTH_TOKEN` the workflow skips Claude and passes.
 - **`sentry-resolve.yml`** resolves the Sentry issue as soon as its GitHub issue is closed, whether by Claude's merged fix, by Claude as not a bug, or by hand, and leaves a note on it linking the GitHub issue. Sentry reopens it as a regression if the error comes back. The poll's cleanup catches anything it misses.
 
+If a run fails, its summary page shows the API error. `Sentry API HTTP 401 ... Invalid token` means Sentry doesn't recognize the saved token: make a new one and save it again as `SENTRY_READ_TOKEN` (project and event read) or `SENTRY_WRITE_TOKEN` (issue and event read and write). A 403 means the token is valid but lacks one of those permissions.
+
 ## License and branding
 
 The code is released under the [LICENSE](LICENSE): the MIT License plus one branding condition. Anyone may use, copy, change and deploy it for free, but the Patmac name, logos, icons and domains (patmac.ca, patmac.org) are not licensed: anyone who deploys or publishes it must rename and rebrand it first, as [TRADEMARKS.md](TRADEMARKS.md) explains.
