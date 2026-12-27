@@ -265,6 +265,15 @@ function assertNonEmptyString(value: unknown, fieldName: string): string {
 	return value.trim()
 }
 
+class GithubPermissionError extends Error {}
+
+function permissionHint(messages: string): string | null {
+	if (!/resource not accessible/i.test(messages)) {
+		return null
+	}
+	return `GitHub GraphQL error: ${messages}. The server's GITHUB_TOKEN lacks permission for this request. Grant the token access to the target repository with "Contents: Read and write" (and "Metadata: Read") for fine-grained tokens, or the "repo" scope for classic tokens, then retry.`
+}
+
 async function githubGraphQL<T>(
 	query: string,
 	variables: Record<string, unknown>,
@@ -291,6 +300,10 @@ async function githubGraphQL<T>(
 	const payload = (await response.json()) as GraphQLResponse<T>
 	if (payload.errors && payload.errors.length > 0) {
 		const messages = payload.errors.map((e) => e.message).join('; ')
+		const hint = permissionHint(messages)
+		if (hint) {
+			throw new GithubPermissionError(hint)
+		}
 		throw new Error(`GitHub GraphQL error: ${messages}`)
 	}
 
@@ -656,7 +669,12 @@ async function callTool(
 		return jsonRpcError(id, -32602, `Unknown tool: ${toolName}`)
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err)
-		captureError(err, { 'mcp.tool.name': toolName })
+		// A token missing permissions is a server configuration problem that
+		// the tool now explains to the caller; it is still logged below, but
+		// not reported to Sentry as an unhandled bug.
+		if (!(err instanceof GithubPermissionError)) {
+			captureError(err, { 'mcp.tool.name': toolName })
+		}
 		Sentry.logger.warn('MCP tool call failed', {
 			tool: toolName,
 			error: message,
