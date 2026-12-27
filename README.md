@@ -322,7 +322,7 @@ How it runs:
 
 - **`sentry-poll.yml`** runs every hour (with backup slots, since GitHub drops scheduled runs) and 5 minutes after each Production deploy. `scripts/sentry-poll.ts` opens one issue per unresolved production error that has no issue yet, labeled `claude` and `bug` and assigned to the owner, and dispatches `claude.yml` for it. It then resolves any Sentry issue whose GitHub issue is closed. Run it by hand from the Actions tab with **Run workflow**.
 - **`claude.yml`** fixes the issue on a `claude/issue-<number>` branch with verified commits and opens a draft pull request that closes it, or comments why there's nothing to fix and closes the issue as not planned. A later job notes the outcome on the Sentry issue. Adding the `claude` label by hand starts it too, but only a label added by the account in `OWNER_LOGIN` counts; if anyone else adds it, the workflow removes it and comments. Commenting `@claude ...` on an issue or PR starts a follow-up run, for the owner, members and collaborators only. Without `CLAUDE_CODE_OAUTH_TOKEN` the workflow skips Claude and passes.
-- **`sentry-resolve.yml`** resolves the Sentry issue when Claude's pull request is merged. Sentry reopens it as a regression if the error comes back.
+- **`sentry-resolve.yml`** resolves the Sentry issue as soon as its GitHub issue is closed, whether by Claude's merged fix, by Claude as not a bug, or by hand, and leaves a note on it linking the GitHub issue. Sentry reopens it as a regression if the error comes back. The poll's cleanup catches anything it misses.
 
 ## License and branding
 

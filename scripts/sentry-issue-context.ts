@@ -9,6 +9,12 @@
  * Without SENTRY_READ_TOKEN it writes a note and exits 0.
  */
 import { writeFileSync } from 'node:fs'
+import {
+	createSentryRequest,
+	findSentryIssue,
+	parseSentryRef,
+	type SentryIssue,
+} from '../lib/sentry-api.js'
 
 const out = process.argv[2]
 if (!out) {
@@ -21,29 +27,6 @@ const org = process.env.SENTRY_ORG?.trim() || 'pat-mac'
 const project = process.env.SENTRY_PROJECT?.trim() || 'patmac-mcp'
 const title = process.env.ISSUE_TITLE ?? ''
 const body = process.env.ISSUE_BODY ?? ''
-
-async function fetchSentryJson<T>(path: string): Promise<T | null> {
-	const res = await fetch(`https://sentry.io/api/0${path}`, {
-		headers: { Authorization: `Bearer ${token}` },
-	})
-	if (!res.ok) return null
-	return (await res.json()) as T
-}
-
-function extractShortId(text: string): string | null {
-	const match = text.match(/\b([A-Z][A-Z0-9_-]*-[A-Z0-9]+)\b/)
-	return match ? match[1] : null
-}
-
-interface SentryIssue {
-	id: string
-	shortId: string
-	title: string
-	culprit?: string
-	permalink: string
-	count?: string
-	status?: string
-}
 
 interface SentryEvent {
 	title?: string
@@ -72,24 +55,22 @@ async function buildMarkdown(): Promise<string> {
 		return 'Sentry is not set up for this workflow (no SENTRY_READ_TOKEN secret), so there is no Sentry data.\n'
 	}
 
-	const shortId = extractShortId(`${title}\n${body}`)
-	let issue: SentryIssue | null = null
-
-	if (shortId) {
-		const matches = await fetchSentryJson<SentryIssue[]>(
-			`/projects/${encodeURIComponent(org)}/${encodeURIComponent(project)}/issues/?query=${encodeURIComponent(shortId)}&limit=5`,
-		)
-		issue =
-			matches?.find((i) => i.shortId === shortId) ?? matches?.[0] ?? null
-	}
+	const ref = parseSentryRef(title, body)
+	const request = createSentryRequest(token, org)
+	const issue: SentryIssue | null = ref
+		? await findSentryIssue(request, org, ref).catch((err) => {
+				console.error(String(err))
+				return null
+			})
+		: null
 
 	if (!issue) {
 		return `No matching Sentry issue found in ${org}/${project} for this GitHub issue.\n`
 	}
 
-	const latest = await fetchSentryJson<SentryEvent>(
-		`/issues/${encodeURIComponent(issue.id)}/events/latest/`,
-	)
+	const latest = await request<SentryEvent>(
+		`/organizations/${encodeURIComponent(org)}/issues/${encodeURIComponent(issue.id)}/events/latest/`,
+	).catch(() => null)
 
 	const lines: string[] = [
 		`# Sentry ${issue.shortId}: ${issue.title}`,

@@ -5,7 +5,7 @@
 	"license": "SEE LICENSE IN LICENSE",
 	"description": "Minimal Streamable HTTP MCP server on Vercel for GitHub-signed (Verified) commits and Vercel management.",
 	"scripts": {
-		"typecheck": "tsc --noEmit",
+		"typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.scripts.json",
 		"lint": "biome check --write --unsafe",
 		"format": "biome format --write",
 		"test": "vitest run",
