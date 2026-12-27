@@ -304,17 +304,25 @@ Data collection is fully disabled (headers, cookies, query strings, request and 
 
 ### Optional: Claude auto-fix and Sentry polling (GitHub Actions)
 
-`.github/workflows/claude.yml` and the companion scripts in `scripts/` stay inactive until configured. To use them, add these repository secrets in **GitHub → Settings → Secrets and variables → Actions**:
+The auto-fix pipeline turns each new production error in Sentry into a GitHub issue and has Claude fix it. It stays inactive until configured:
+
+1. Install the [Claude GitHub App](https://github.com/apps/claude) on the repository (the workflow exchanges an OIDC token for its token, so Claude's PRs run the other checks).
+2. In **GitHub → Settings → Actions → General → Workflow permissions**, tick **Allow GitHub Actions to create and approve pull requests**.
+3. Add these repository secrets in **GitHub → Settings → Secrets and variables → Actions**:
 
 | Secret                    | Purpose                                                                                     |
 | ------------------------- | ------------------------------------------------------------------------------------------- |
-| `CLAUDE_CODE_OAUTH_TOKEN` | Claude subscription token for `.github/workflows/claude.yml`                                |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Claude subscription token (`claude setup-token`) for `.github/workflows/claude.yml`         |
 | `SENTRY_READ_TOKEN`       | Read-only Sentry token for polling errors and fetching context                              |
 | `SENTRY_WRITE_TOKEN`      | Separate Sentry token (`Issue & Event: Read & Write`) for resolving or commenting on issues |
 
-Optional repository variables: `SENTRY_ORG` and `SENTRY_PROJECT` (set them to your own Sentry organization and project).
+Optional repository variables: `SENTRY_ORG` and `SENTRY_PROJECT` (set them to your own Sentry organization and project; the defaults are this deployment's).
 
-Adding the `claude` label to an issue (or opening an issue with it) has Claude fix it on a `claude/issue-<number>` branch with verified commits and open a pull request that closes the issue. Only a label added by the account in `OWNER_LOGIN` (in `claude.yml`) starts a run; if anyone else adds it, the workflow removes it and comments. `scripts/sentry-poll.ts` dispatches the same workflow for the issues it opens. Without `CLAUDE_CODE_OAUTH_TOKEN` the workflow skips Claude and passes.
+How it runs:
+
+- **`sentry-poll.yml`** runs every hour (with backup slots, since GitHub drops scheduled runs) and 5 minutes after each Production deploy. `scripts/sentry-poll.ts` opens one issue per unresolved production error that has no issue yet, labeled `claude` and `bug` and assigned to the owner, and dispatches `claude.yml` for it. It then resolves any Sentry issue whose GitHub issue is closed. Run it by hand from the Actions tab with **Run workflow**.
+- **`claude.yml`** fixes the issue on a `claude/issue-<number>` branch with verified commits and opens a draft pull request that closes it, or comments why there's nothing to fix and closes the issue as not planned. A later job notes the outcome on the Sentry issue. Adding the `claude` label by hand starts it too, but only a label added by the account in `OWNER_LOGIN` counts; if anyone else adds it, the workflow removes it and comments. Commenting `@claude ...` on an issue or PR starts a follow-up run, for the owner, members and collaborators only. Without `CLAUDE_CODE_OAUTH_TOKEN` the workflow skips Claude and passes.
+- **`sentry-resolve.yml`** resolves the Sentry issue when Claude's pull request is merged. Sentry reopens it as a regression if the error comes back.
 
 ## License and branding
 
