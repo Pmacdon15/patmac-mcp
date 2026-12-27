@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+	actionsErrorLine,
 	addSentryNote,
 	createSentryRequest,
 	findSentryIssue,
@@ -18,18 +19,62 @@ function fakeFetch(status: number, body = '') {
 }
 
 describe('sentryApiBase', () => {
-	it('uses the organization subdomain', () => {
-		expect(sentryApiBase('pat-mac')).toBe('https://pat-mac.sentry.io/api/0')
+	it('defaults to sentry.io', () => {
+		expect(sentryApiBase()).toBe('https://sentry.io/api/0')
+		expect(sentryApiBase('  ')).toBe('https://sentry.io/api/0')
+	})
+
+	it('takes an override without a trailing slash', () => {
+		expect(sentryApiBase('https://de.sentry.io/api/0/')).toBe(
+			'https://de.sentry.io/api/0',
+		)
+	})
+})
+
+describe('createSentryRequest base URL', () => {
+	it('uses SENTRY_API_URL when set, else sentry.io', async () => {
+		const fetchImpl = fakeFetch(200, '[]')
+		const prev = process.env.SENTRY_API_URL
+		process.env.SENTRY_API_URL = 'https://us.sentry.io/api/0'
+		try {
+			await createSentryRequest('tok', undefined, fetchImpl)('/a/')
+		} finally {
+			if (prev === undefined) delete process.env.SENTRY_API_URL
+			else process.env.SENTRY_API_URL = prev
+		}
+		await createSentryRequest(
+			'tok',
+			'https://x.example/api/0/',
+			fetchImpl,
+		)('/b/')
+		expect(fetchImpl.mock.calls.map((c) => c[0])).toEqual([
+			'https://us.sentry.io/api/0/a/',
+			'https://x.example/api/0/b/',
+		])
+	})
+})
+
+describe('actionsErrorLine', () => {
+	it('builds an escaped error annotation', () => {
+		expect(
+			actionsErrorLine(
+				'Cleanup, step: 1',
+				new Error('Sentry API HTTP 403 on GET /x/: 100%\nnope'),
+			),
+		).toBe(
+			'::error title=Cleanup%2C step%3A 1::Sentry API HTTP 403 on GET /x/: 100%25%0Anope',
+		)
+		expect(actionsErrorLine('t', 'plain')).toBe('::error title=t::plain')
 	})
 })
 
 describe('createSentryRequest', () => {
 	it('sends the token and parses JSON', async () => {
 		const fetchImpl = fakeFetch(200, '{"id":"1"}')
-		const request = createSentryRequest('tok', 'pat-mac', fetchImpl)
+		const request = createSentryRequest('tok', undefined, fetchImpl)
 		await expect(request('/x/')).resolves.toEqual({ id: '1' })
 		const [url, init] = fetchImpl.mock.calls[0]
-		expect(url).toBe('https://pat-mac.sentry.io/api/0/x/')
+		expect(url).toBe('https://sentry.io/api/0/x/')
 		expect(init?.method).toBe('GET')
 		expect(init?.headers).toEqual({ Authorization: 'Bearer tok' })
 		expect(init?.body).toBeUndefined()
@@ -37,7 +82,7 @@ describe('createSentryRequest', () => {
 
 	it('sends a JSON body', async () => {
 		const fetchImpl = fakeFetch(200, '')
-		const request = createSentryRequest('tok', 'pat-mac', fetchImpl)
+		const request = createSentryRequest('tok', undefined, fetchImpl)
 		await expect(
 			request('/x/', { method: 'PUT', body: { a: 1 } }),
 		).resolves.toBeNull()
@@ -50,14 +95,18 @@ describe('createSentryRequest', () => {
 	})
 
 	it('returns null on 404', async () => {
-		const request = createSentryRequest('tok', 'o', fakeFetch(404, 'nope'))
+		const request = createSentryRequest(
+			'tok',
+			undefined,
+			fakeFetch(404, 'nope'),
+		)
 		await expect(request('/x/')).resolves.toBeNull()
 	})
 
 	it('throws with the status and a short detail on other errors', async () => {
 		const request = createSentryRequest(
 			'tok',
-			'o',
+			undefined,
 			fakeFetch(403, `{"detail":"${'x'.repeat(300)}"}`),
 		)
 		const err = await request('/x/', { method: 'POST', body: {} }).catch(
@@ -72,7 +121,11 @@ describe('createSentryRequest', () => {
 	})
 
 	it('omits the detail when the error body is empty', async () => {
-		const request = createSentryRequest('tok', 'o', fakeFetch(500, ''))
+		const request = createSentryRequest(
+			'tok',
+			undefined,
+			fakeFetch(500, ''),
+		)
 		await expect(request('/x/')).rejects.toThrow(
 			'Sentry API HTTP 500 on GET /x/',
 		)

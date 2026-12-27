@@ -33,6 +33,14 @@ jobs:
           SENTRY_WRITE_TOKEN: ${{ secrets.SENTRY_WRITE_TOKEN }}
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+          SENTRY_API_URL: ${{ vars.SENTRY_API_URL }}
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-        run: bun scripts/sentry-issue-status.ts
+        run: |
+          set -o pipefail
+          bun scripts/sentry-issue-status.ts 2>&1 | tee "$RUNNER_TEMP/sentry.log" || {
+            # Put the API error on the run's summary page, not only in the log.
+            grep -v '^::' "$RUNNER_TEMP/sentry.log" | grep -oE '(Sentry|GitHub) API HTTP .*' | head -5 |
+              sed -e 's/%/%25/g' -e 's/^/::error title=Sentry resolve::/'
+            exit 1
+          }

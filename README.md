@@ -316,7 +316,7 @@ The auto-fix pipeline turns each new production error in Sentry into a GitHub is
 | `SENTRY_READ_TOKEN`       | Read-only Sentry token for polling errors and fetching context                              |
 | `SENTRY_WRITE_TOKEN`      | Separate Sentry token (`Issue & Event: Read & Write`) for resolving or commenting on issues |
 
-Optional repository variables: `SENTRY_ORG` and `SENTRY_PROJECT` (set them to your own Sentry organization and project; the defaults are this deployment's).
+Optional repository variables: `SENTRY_ORG` and `SENTRY_PROJECT` (set them to your own Sentry organization and project; the defaults are this deployment's), and `SENTRY_API_URL` for a Sentry region other than the US or a self-hosted Sentry (default `https://sentry.io/api/0`). When a Sentry or GitHub API call fails, the workflow puts the error on the run's summary page.
 
 How it runs:
 

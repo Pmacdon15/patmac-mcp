@@ -1,8 +1,9 @@
 /*
- * Small Sentry REST client for the auto-fix scripts in scripts/. It uses the
- * organization endpoints on https://<org>.sentry.io/api/0, the same ones as
- * Budget's working pipeline (the legacy unscoped /api/0/issues/<id>/ endpoints
- * fail with organization tokens).
+ * Small Sentry REST client for the auto-fix scripts in scripts/. It calls the
+ * organization endpoints (/organizations/<org>/issues/<id>/ and friends) on
+ * https://sentry.io/api/0, the host the poll's tokens are known to work with.
+ * Set SENTRY_API_URL for another region or a self-hosted Sentry, e.g.
+ * https://de.sentry.io/api/0.
  *
  * Not imported by api/: the server's own Sentry reporting is in lib/sentry.ts.
  */
@@ -39,21 +40,35 @@ export class SentryApiError extends Error {
 	}
 }
 
-/** Base URL for an organization's API. */
-export function sentryApiBase(org: string): string {
-	return `https://${encodeURIComponent(org)}.sentry.io/api/0`
+export const DEFAULT_SENTRY_API_URL = 'https://sentry.io/api/0'
+
+/** The API base URL: the override (SENTRY_API_URL) if set, else sentry.io. */
+export function sentryApiBase(override?: string): string {
+	const url = override?.trim().replace(/\/+$/, '')
+	return url || DEFAULT_SENTRY_API_URL
 }
 
 /**
- * A request function for one organization. A 404 resolves to null; any other
+ * A GitHub Actions error annotation for a failure, so the reason shows on the
+ * run's summary page without opening the log.
+ */
+export function actionsErrorLine(title: string, err: unknown): string {
+	const message = err instanceof Error ? err.message : String(err)
+	const esc = (v: string) =>
+		v.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
+	return `::error title=${esc(title).replace(/:/g, '%3A').replace(/,/g, '%2C')}::${esc(message)}`
+}
+
+/**
+ * A request function with a bearer token. A 404 resolves to null; any other
  * error status throws SentryApiError with a short piece of the response.
  */
 export function createSentryRequest(
 	token: string,
-	org: string,
+	baseUrl: string = sentryApiBase(process.env.SENTRY_API_URL),
 	fetchImpl: typeof fetch = fetch,
 ): SentryRequest {
-	const base = sentryApiBase(org)
+	const base = sentryApiBase(baseUrl)
 	return async <T>(
 		path: string,
 		init: { method?: 'GET' | 'POST' | 'PUT'; body?: unknown } = {},

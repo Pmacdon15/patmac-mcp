@@ -56,7 +56,7 @@ async function buildMarkdown(): Promise<string> {
 	}
 
 	const ref = parseSentryRef(title, body)
-	const request = createSentryRequest(token, org)
+	const request = createSentryRequest(token)
 	const issue: SentryIssue | null = ref
 		? await findSentryIssue(request, org, ref).catch((err) => {
 				console.error(String(err))
