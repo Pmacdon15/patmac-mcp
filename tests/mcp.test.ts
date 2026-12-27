@@ -356,6 +356,52 @@ describe('api/mcp', () => {
 		})
 	})
 
+	it('explains GitHub token permission errors clearly', async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(
+			makeFetchResponse({
+				errors: [
+					{
+						message:
+							'Resource not accessible by personal access token',
+					},
+				],
+			}),
+		)
+
+		const res = createMockRes()
+		await mcpHandler(
+			createMockReq({
+				method: 'POST',
+				headers: authHeaders(),
+				body: {
+					jsonrpc: '2.0',
+					id: 9,
+					method: 'tools/call',
+					params: {
+						name: 'get_branch_head',
+						arguments: {
+							owner: 'Pmacdon15',
+							repo: 'patmac-mcp',
+							branch: 'main',
+						},
+					},
+				},
+			}),
+			res.res,
+		)
+
+		const body = res.state.body as {
+			result: { isError: boolean; content: { text: string }[] }
+		}
+		expect(body.result.isError).toBe(true)
+		expect(body.result.content[0].text).toContain(
+			'GITHUB_TOKEN lacks permission',
+		)
+		expect(body.result.content[0].text).toContain(
+			'Contents: Read and write',
+		)
+	})
+
 	it('surfaces GraphQL errors and missing GITHUB_TOKEN as MCP tool isError results', async () => {
 		vi.mocked(fetch).mockResolvedValueOnce(
 			makeFetchResponse({
