@@ -12,6 +12,7 @@
  */
 
 import {
+	actionsErrorLine,
 	addSentryNote,
 	createSentryRequest,
 	resolveSentryIssue,
@@ -68,10 +69,7 @@ const existingIssues = await ghReq<GitHubIssue[]>(
 const readToken = process.env.SENTRY_READ_TOKEN?.trim()
 if (readToken) {
 	const unresolved =
-		(await createSentryRequest(
-			readToken,
-			org,
-		)<SentryIssue[]>(
+		(await createSentryRequest(readToken)<SentryIssue[]>(
 			`/projects/${encodeURIComponent(org)}/${encodeURIComponent(project)}/issues/?query=${encodeURIComponent('is:unresolved environment:production')}&limit=25`,
 		)) ?? []
 
@@ -124,7 +122,7 @@ if (readToken) {
 
 const writeToken = process.env.SENTRY_WRITE_TOKEN?.trim()
 if (writeToken) {
-	const request = createSentryRequest(writeToken, org)
+	const request = createSentryRequest(writeToken)
 	const unresolved =
 		(await request<SentryIssue[]>(
 			`/projects/${encodeURIComponent(org)}/${encodeURIComponent(project)}/issues/?query=${encodeURIComponent('is:unresolved')}&limit=50`,
@@ -153,8 +151,8 @@ if (writeToken) {
 			)
 		} catch (err) {
 			failures++
-			console.error(
-				`Cleanup: couldn't resolve ${s.shortId}: ${err instanceof Error ? err.message : String(err)}`,
+			console.log(
+				actionsErrorLine(`Cleanup couldn't resolve ${s.shortId}`, err),
 			)
 		}
 	}

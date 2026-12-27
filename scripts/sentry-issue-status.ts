@@ -67,7 +67,7 @@ if (!ref) {
 	process.exit(0)
 }
 
-const request = createSentryRequest(token, org)
+const request = createSentryRequest(token)
 const sentryIssue = await findSentryIssue(request, org, ref)
 if (!sentryIssue) {
 	console.log(
