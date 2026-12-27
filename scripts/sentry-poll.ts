@@ -11,6 +11,13 @@
  * Each step gracefully skips when its token secret is unset.
  */
 
+import {
+	addSentryNote,
+	createSentryRequest,
+	resolveSentryIssue,
+	type SentryIssue,
+} from '../lib/sentry-api.js'
+
 const repo = process.env.GITHUB_REPOSITORY?.trim()
 const ref = process.env.GITHUB_REF_NAME?.trim()
 const ghToken = process.env.GH_TOKEN?.trim() ?? ''
@@ -21,16 +28,6 @@ const assignee = 'Pmacdon15'
 if (!repo || !ref) {
 	console.error('Set GITHUB_REPOSITORY and GITHUB_REF_NAME.')
 	process.exit(1)
-}
-
-interface SentryIssue {
-	id: string
-	shortId: string
-	title: string
-	culprit?: string
-	permalink: string
-	level?: string
-	count?: string
 }
 
 interface GitHubIssue {
@@ -64,38 +61,19 @@ async function ghReq<T>(
 	return (text ? JSON.parse(text) : {}) as T
 }
 
-async function sentryReq<T>(
-	token: string,
-	path: string,
-	method: 'GET' | 'PUT' = 'GET',
-	body?: unknown,
-): Promise<T> {
-	const res = await fetch(`https://sentry.io/api/0${path}`, {
-		method,
-		headers: {
-			Authorization: `Bearer ${token}`,
-			...(body !== undefined
-				? { 'Content-Type': 'application/json' }
-				: {}),
-		},
-		body: body !== undefined ? JSON.stringify(body) : undefined,
-	})
-	if (!res.ok) {
-		throw new Error(`Sentry API HTTP ${res.status} on ${method} ${path}`)
-	}
-	return (await res.json()) as T
-}
-
 const existingIssues = await ghReq<GitHubIssue[]>(
 	`/repos/${repo}/issues?state=all&per_page=100`,
 )
 
 const readToken = process.env.SENTRY_READ_TOKEN?.trim()
 if (readToken) {
-	const unresolved = await sentryReq<SentryIssue[]>(
-		readToken,
-		`/projects/${encodeURIComponent(org)}/${encodeURIComponent(project)}/issues/?query=${encodeURIComponent('is:unresolved environment:production')}&limit=25`,
-	)
+	const unresolved =
+		(await createSentryRequest(
+			readToken,
+			org,
+		)<SentryIssue[]>(
+			`/projects/${encodeURIComponent(org)}/${encodeURIComponent(project)}/issues/?query=${encodeURIComponent('is:unresolved environment:production')}&limit=25`,
+		)) ?? []
 
 	for (const s of unresolved) {
 		const alreadyOpen = existingIssues.some(
@@ -146,11 +124,13 @@ if (readToken) {
 
 const writeToken = process.env.SENTRY_WRITE_TOKEN?.trim()
 if (writeToken) {
-	const unresolved = await sentryReq<SentryIssue[]>(
-		writeToken,
-		`/projects/${encodeURIComponent(org)}/${encodeURIComponent(project)}/issues/?query=${encodeURIComponent('is:unresolved')}&limit=50`,
-	)
+	const request = createSentryRequest(writeToken, org)
+	const unresolved =
+		(await request<SentryIssue[]>(
+			`/projects/${encodeURIComponent(org)}/${encodeURIComponent(project)}/issues/?query=${encodeURIComponent('is:unresolved')}&limit=50`,
+		)) ?? []
 
+	let failures = 0
 	for (const s of unresolved) {
 		const closedGh = existingIssues.find(
 			(i) =>
@@ -160,13 +140,25 @@ if (writeToken) {
 		)
 		if (!closedGh) continue
 
-		await sentryReq(writeToken, `/issues/${s.id}/`, 'PUT', {
-			status: 'resolved',
-		})
-		console.log(
-			`Cleanup: resolved ${s.shortId} (GitHub issue #${closedGh.number} is closed).`,
-		)
+		try {
+			await resolveSentryIssue(request, org, s.id)
+			await addSentryNote(
+				request,
+				org,
+				s.id,
+				`GitHub issue #${closedGh.number} is closed: https://github.com/${repo}/issues/${closedGh.number}. Resolved; Sentry reopens it if the error comes back.`,
+			)
+			console.log(
+				`Cleanup: resolved ${s.shortId} (GitHub issue #${closedGh.number} is closed).`,
+			)
+		} catch (err) {
+			failures++
+			console.error(
+				`Cleanup: couldn't resolve ${s.shortId}: ${err instanceof Error ? err.message : String(err)}`,
+			)
+		}
 	}
+	if (failures > 0) process.exitCode = 1
 } else {
 	console.log('No SENTRY_WRITE_TOKEN secret, so the cleanup is skipped.')
 }

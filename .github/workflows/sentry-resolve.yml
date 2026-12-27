@@ -1,23 +1,26 @@
 name: Sentry resolve
 
-# When Claude's fix (a branch claude/issue-<n>) is merged, resolve the Sentry
-# issue behind GitHub issue <n> and note the PR on it. Sentry reopens it as a
-# regression if the error comes back. See scripts/sentry-issue-status.ts.
+# When a GitHub issue opened from a Sentry error is closed (by Claude's merged
+# fix, by Claude as not a bug, or by hand), resolve the Sentry issue right away
+# and note why on it. Sentry reopens it as a regression if the error comes
+# back. Issues not from Sentry are left alone. The hourly poll's cleanup in
+# sentry-poll.yml catches anything this misses. See scripts/sentry-issue-status.ts.
 
 on:
-  pull_request:
+  issues:
     types: [closed]
 
 permissions:
   contents: read
   issues: read
+  pull-requests: read
+
+concurrency:
+  group: sentry-resolve-${{ github.event.issue.number }}
+  cancel-in-progress: false
 
 jobs:
   resolve:
-    if: >-
-      github.event.pull_request.merged &&
-      startsWith(github.event.pull_request.head.ref, 'claude/issue-') &&
-      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -31,10 +34,5 @@ jobs:
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
           GH_TOKEN: ${{ github.token }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          MERGED_PR_URL: ${{ github.event.pull_request.html_url }}
-        run: |
-          re='^claude/issue-([0-9]+)'
-          if [[ $HEAD_REF =~ $re ]]; then
-            ISSUE_NUMBER=${BASH_REMATCH[1]} bun scripts/sentry-issue-status.ts
-          fi
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: bun scripts/sentry-issue-status.ts
