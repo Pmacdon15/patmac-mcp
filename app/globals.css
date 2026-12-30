@@ -1,1 +1,10 @@
 @import "tailwindcss";
+
+:root {
+	color-scheme: light dark;
+}
+
+/* Clerk's components sit on a white card; keep them inside small screens. */
+.cl-rootBox {
+	max-width: 100%;
+}
