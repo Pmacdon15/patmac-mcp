@@ -162,7 +162,7 @@ jobs:
             SENTRY CONTEXT FILE: ${{ runner.temp }}/sentry-context.md
 
             Resolve the GitHub issue above in this repository, a Model Context Protocol
-            server on Vercel (api/mcp.ts and lib/).
+            server on Vercel, built with Next.js (server/mcp.ts, server/oauth/, app/ and lib/).
 
             1. Read the issue and its comments with `gh issue view <number> --comments`.
                If an open pull request already references this issue

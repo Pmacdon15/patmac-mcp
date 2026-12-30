@@ -5,7 +5,8 @@
  * Set SENTRY_API_URL for another region or a self-hosted Sentry, e.g.
  * https://de.sentry.io/api/0.
  *
- * Not imported by api/: the server's own Sentry reporting is in lib/sentry.ts.
+ * Not imported by server/ or app/: the server's own Sentry reporting is in
+ * lib/sentry.ts.
  */
 
 export interface SentryIssue {

@@ -19,7 +19,8 @@ If you deploy this server, publish a fork, list it in a connector directory, or 
 4. Replace the original owner's details in the code and docs with your own. At minimum check:
     - `README.md` (title, examples and links)
     - `package.json` (`name`, `description`)
-    - `api/mcp.ts` (`SERVER_NAME`) and `api/oauth/authorize.ts` (the approval page title and heading)
+    - `server/mcp.ts` (`SERVER_NAME`) and `server/oauth/authorize.ts` (the approval page title and heading)
+    - `app/layout.tsx` (`metadataBase`, the site title and description), `components/site-config.ts` (`MCP_URL`, `REPO_URL`), the page text under `app/` and `components/`, and `app/icon.svg`
     - `.github/workflows/claude.yml` (`OWNER_LOGIN` and every `Pmacdon15`)
     - `scripts/sentry-*.ts` (the `pat-mac` / `patmac-mcp` defaults and the `User-Agent`)
     - test fixtures that use a `patmac.ca` host
