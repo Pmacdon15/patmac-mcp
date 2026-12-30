@@ -2,6 +2,7 @@ import type { NextConfig } from 'next'
 
 const nextConfig: NextConfig = {
 	cacheComponents: true,
+	partialPrefetching: true,
 	typedRoutes: true,
 	// The MCP and OAuth handlers report to Sentry through @sentry/node.
 	serverExternalPackages: ['@sentry/node'],
