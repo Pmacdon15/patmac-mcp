@@ -92,21 +92,28 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			})
 		}
 
-		if (payload.code_challenge) {
-			if ((payload.code_challenge_method || 'S256') !== 'S256') {
-				return res.status(400).json({
-					error: 'invalid_grant',
-					error_description:
-						'Only S256 PKCE code_challenge_method is supported.',
-				})
-			}
-			const codeVerifier = body.code_verifier ?? ''
-			if (!verifyPkceS256(codeVerifier, payload.code_challenge)) {
-				return res.status(400).json({
-					error: 'invalid_grant',
-					error_description: 'PKCE code_verifier validation failed.',
-				})
-			}
+		// PKCE is required: the authorize endpoint only issues codes that carry
+		// an S256 challenge, so a code without one is refused here too.
+		if (!payload.code_challenge) {
+			return res.status(400).json({
+				error: 'invalid_grant',
+				error_description:
+					'Authorization code has no PKCE code_challenge.',
+			})
+		}
+		if ((payload.code_challenge_method || 'S256') !== 'S256') {
+			return res.status(400).json({
+				error: 'invalid_grant',
+				error_description:
+					'Only S256 PKCE code_challenge_method is supported.',
+			})
+		}
+		const codeVerifier = body.code_verifier ?? ''
+		if (!verifyPkceS256(codeVerifier, payload.code_challenge)) {
+			return res.status(400).json({
+				error: 'invalid_grant',
+				error_description: 'PKCE code_verifier validation failed.',
+			})
 		}
 
 		const scope = payload.scope || DEFAULT_SCOPE
