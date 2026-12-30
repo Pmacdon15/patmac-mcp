@@ -169,6 +169,61 @@ describe('api/oauth/*', () => {
 			expect(ok.state.headers['content-type']).toContain('text/html')
 			expect(String(ok.state.body)).toContain('Gemini &lt;Test&gt;')
 			expect(String(ok.state.body)).toContain('name="passphrase"')
+			expect(String(ok.state.body)).toContain('gemini.google.com')
+			expect(ok.state.headers['x-frame-options']).toBe('DENY')
+			expect(ok.state.headers['content-security-policy']).toBe(
+				"frame-ancestors 'none'",
+			)
+			expect(ok.state.headers['referrer-policy']).toBe('no-referrer')
+		})
+
+		it('requires PKCE with S256 on GET and POST', async () => {
+			const query = {
+				client_id: 'mcp-123',
+				redirect_uri: 'https://gemini.google.com/callback',
+				state: 'xyz',
+			}
+
+			const missing = createMockRes()
+			await authorizeHandler(
+				createMockReq({ method: 'GET', query }),
+				missing.res,
+			)
+			expect(missing.state.statusCode).toBe(400)
+			expect(missing.state.body).toMatchObject({
+				error: 'invalid_request',
+			})
+
+			const plain = createMockRes()
+			await authorizeHandler(
+				createMockReq({
+					method: 'GET',
+					query: {
+						...query,
+						code_challenge: 'abc',
+						code_challenge_method: 'plain',
+					},
+				}),
+				plain.res,
+			)
+			expect(plain.state.statusCode).toBe(400)
+
+			const post = createMockRes()
+			await authorizeHandler(
+				createMockReq({
+					method: 'POST',
+					headers: {
+						'content-type': 'application/x-www-form-urlencoded',
+					},
+					body: new URLSearchParams({
+						...query,
+						passphrase: AUTH_SECRET,
+					}).toString(),
+				}),
+				post.res,
+			)
+			expect(post.state.statusCode).toBe(400)
+			expect(post.state.headers.location).toBeUndefined()
 		})
 
 		it('rejects wrong passphrase with 401 and redirects 302 with signed code on success', async () => {
@@ -183,6 +238,8 @@ describe('api/oauth/*', () => {
 						client_id: 'mcp-123',
 						redirect_uri: 'https://gemini.google.com/callback',
 						state: 'st-1',
+						code_challenge: 'chal',
+						code_challenge_method: 'S256',
 						passphrase: 'wrong',
 					}).toString(),
 				}),
@@ -190,6 +247,7 @@ describe('api/oauth/*', () => {
 			)
 			expect(wrong.state.statusCode).toBe(401)
 			expect(String(wrong.state.body)).toContain('Invalid passphrase')
+			expect(wrong.state.headers['x-frame-options']).toBe('DENY')
 
 			const ok = createMockRes()
 			await authorizeHandler(
@@ -290,7 +348,7 @@ describe('api/oauth/*', () => {
 			).toBe(tokens.refresh_token)
 		})
 
-		it('rejects bad PKCE verifier, expired code, redirect mismatch, and unsupported grants', async () => {
+		it('rejects bad or missing PKCE, expired code, redirect mismatch, and unsupported grants', async () => {
 			const challenge = base64UrlEncode(
 				createHash('sha256').update('good-verifier', 'ascii').digest(),
 			)
@@ -335,6 +393,29 @@ describe('api/oauth/*', () => {
 				badRedirect.res,
 			)
 			expect(badRedirect.state.statusCode).toBe(400)
+
+			const noPkce = signToken(
+				{
+					typ: 'code',
+					client_id: 'mcp-123',
+					redirect_uri: 'https://gemini.google.com/callback',
+					scope: 'github:commit',
+					exp: Math.floor(Date.now() / 1000) + 600,
+				},
+				AUTH_SECRET,
+			)
+			const noPkceRes = createMockRes()
+			await tokenHandler(
+				createMockReq({
+					method: 'POST',
+					body: { grant_type: 'authorization_code', code: noPkce },
+				}),
+				noPkceRes.res,
+			)
+			expect(noPkceRes.state.statusCode).toBe(400)
+			expect(noPkceRes.state.body).toMatchObject({
+				error: 'invalid_grant',
+			})
 
 			const expired = signToken(
 				{ typ: 'code', exp: Math.floor(Date.now() / 1000) - 5 },

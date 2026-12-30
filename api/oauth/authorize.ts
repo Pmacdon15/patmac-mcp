@@ -43,6 +43,43 @@ function isAllowedRedirectUri(uri: string): boolean {
 	}
 }
 
+function redirectHost(uri: string): string {
+	try {
+		return new URL(uri).host
+	} catch {
+		return ''
+	}
+}
+
+/**
+ * The approval page takes the passphrase, so it must never load inside another
+ * site's frame (a password manager could autofill it there), and its URL holds
+ * OAuth state that should not leak in a Referer header.
+ */
+function setApprovalPageHeaders(res: VercelResponse): void {
+	res.setHeader('Content-Type', 'text/html; charset=utf-8')
+	res.setHeader('Cache-Control', 'no-store')
+	res.setHeader('X-Frame-Options', 'DENY')
+	res.setHeader('Content-Security-Policy', "frame-ancestors 'none'")
+	res.setHeader('X-Content-Type-Options', 'nosniff')
+	res.setHeader('Referrer-Policy', 'no-referrer')
+}
+
+/**
+ * OAuth 2.1 and the MCP authorization spec require PKCE with S256. Without it,
+ * an authorization code that leaks from the redirect could be exchanged by
+ * anyone who sees it.
+ */
+function pkceError(params: AuthFormParams): string | null {
+	if (!params.code_challenge) {
+		return 'code_challenge is required (PKCE with S256).'
+	}
+	if (params.code_challenge_method !== 'S256') {
+		return 'Only the S256 code_challenge_method is supported.'
+	}
+	return null
+}
+
 function renderApprovalHtml(
 	params: AuthFormParams,
 	errorMessage?: string,
@@ -174,6 +211,7 @@ function renderApprovalHtml(
     <p><strong>${displayClient}</strong> is requesting access to your GitHub Signed Commit MCP server.</p>
     <div class="meta">
       <div><span class="label-key">Client ID:</span> ${escapeHtml(params.client_id || 'unknown')}</div>
+      <div><span class="label-key">Sends you back to:</span> ${escapeHtml(redirectHost(params.redirect_uri) || 'unknown')}</div>
       <div><span class="label-key">Scopes:</span> ${displayScopes}</div>
     </div>
     ${errorBlock}
@@ -232,8 +270,15 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			})
 		}
 
-		res.setHeader('Content-Type', 'text/html; charset=utf-8')
-		res.setHeader('Cache-Control', 'no-store')
+		const pkceProblem = pkceError(params)
+		if (pkceProblem) {
+			return res.status(400).json({
+				error: 'invalid_request',
+				error_description: pkceProblem,
+			})
+		}
+
+		setApprovalPageHeaders(res)
 		return res.status(200).send(renderApprovalHtml(params))
 	}
 
@@ -269,10 +314,17 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			})
 		}
 
+		const pkceProblem = pkceError(params)
+		if (pkceProblem) {
+			return res.status(400).json({
+				error: 'invalid_request',
+				error_description: pkceProblem,
+			})
+		}
+
 		const passphrase = body.passphrase ?? ''
 		if (!passphrase || !constantTimeEqual(passphrase, secret)) {
-			res.setHeader('Content-Type', 'text/html; charset=utf-8')
-			res.setHeader('Cache-Control', 'no-store')
+			setApprovalPageHeaders(res)
 			return res
 				.status(401)
 				.send(
