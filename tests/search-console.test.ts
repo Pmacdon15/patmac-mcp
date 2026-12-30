@@ -473,4 +473,87 @@ describe('lib/search-console', () => {
 			(callInit(4).headers as Record<string, string>).Authorization,
 		).toBe('Bearer ya29.fresh')
 	})
+
+	it("uses a subscriber's access token instead of the owner's credentials", async () => {
+		delete process.env.GOOGLE_CLIENT_ID
+		delete process.env.GOOGLE_CLIENT_SECRET
+		delete process.env.GOOGLE_REFRESH_TOKEN
+		const fetchMock = vi.mocked(fetch)
+		fetchMock
+			.mockResolvedValueOnce(
+				makeFetchResponse({
+					siteEntry: [
+						{
+							siteUrl: 'sc-domain:b.ca',
+							permissionLevel: 'siteOwner',
+						},
+					],
+				}),
+			)
+			.mockResolvedValueOnce(makeFetchResponse({ rows: [] }))
+			.mockResolvedValueOnce(makeFetchResponse({ inspectionResult: {} }))
+			.mockResolvedValueOnce(makeFetchResponse({ sitemap: [] }))
+
+		const ctx = { accessToken: 'ya29.subscriber' }
+		expect(
+			await handleSearchConsoleTool('search_console_list_sites', {}, ctx),
+		).toMatchObject({ count: 1 })
+		await handleSearchConsoleTool(
+			'search_console_search_analytics',
+			{ siteUrl: SITE },
+			ctx,
+		)
+		await handleSearchConsoleTool(
+			'search_console_inspect_url',
+			{ siteUrl: SITE, url: 'https://patmac.ca/' },
+			ctx,
+		)
+		await handleSearchConsoleTool(
+			'search_console_list_sitemaps',
+			{ siteUrl: SITE },
+			ctx,
+		)
+
+		expect(fetchMock).toHaveBeenCalledTimes(4)
+		for (let i = 0; i < 4; i++) {
+			expect(String(fetchMock.mock.calls[i][0])).toContain(
+				'searchconsole.googleapis.com',
+			)
+			expect(
+				(callInit(i).headers as Record<string, string>).Authorization,
+			).toBe('Bearer ya29.subscriber')
+		}
+	})
+
+	it("explains a refused subscriber token and keeps the owner's cached token", async () => {
+		const fetchMock = vi.mocked(fetch)
+		fetchMock
+			.mockResolvedValueOnce(tokenResponse())
+			.mockResolvedValueOnce(makeFetchResponse({ siteEntry: [] }))
+			.mockResolvedValueOnce(
+				makeFetchResponse('nope', {
+					status: 401,
+					statusText: 'Unauthorized',
+				}),
+			)
+			.mockResolvedValueOnce(makeFetchResponse({ siteEntry: [] }))
+
+		await handleSearchConsoleTool('search_console_list_sites', {})
+		await expect(
+			handleSearchConsoleTool(
+				'search_console_list_sites',
+				{},
+				{ accessToken: 'ya29.revoked' },
+			),
+		).rejects.toThrow(
+			/HTTP 401: Unauthorized\. Google refused your connected Google account/,
+		)
+		await handleSearchConsoleTool('search_console_list_sites', {})
+
+		// The owner's cached token survives: no second token exchange.
+		expect(fetchMock).toHaveBeenCalledTimes(4)
+		expect(
+			(callInit(3).headers as Record<string, string>).Authorization,
+		).toBe('Bearer ya29.access')
+	})
 })

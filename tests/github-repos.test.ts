@@ -209,4 +209,35 @@ describe('lib/github-repos', () => {
 			handleGithubRepoTool('archive_repository', args, TOKEN),
 		).rejects.toThrow(/HTTP 500: boom\.$/)
 	})
+
+	it("names the subscriber's connected account in hints when given", async () => {
+		const fetchMock = vi.mocked(fetch)
+		const args = {
+			owner: 'Pmacdon15',
+			repo: 'patmac.org',
+			confirm: 'Pmacdon15/patmac.org',
+		}
+		const ctx = { tokenLabel: 'your connected GitHub account' }
+
+		fetchMock
+			.mockResolvedValueOnce(makeFetchResponse(repoState(false)))
+			.mockResolvedValueOnce(makeFetchResponse('no', { status: 403 }))
+		await expect(
+			handleGithubRepoTool('archive_repository', args, 'gho_sub', ctx),
+		).rejects.toThrow(
+			/HTTP 403.* your connected GitHub account needs "Administration/,
+		)
+
+		fetchMock.mockResolvedValueOnce(makeFetchResponse('', { status: 404 }))
+		await expect(
+			handleGithubRepoTool('unarchive_repository', args, 'gho_sub', ctx),
+		).rejects.toThrow(/or your connected GitHub account cannot see it\./)
+
+		for (const [, init] of fetchMock.mock.calls) {
+			expect(
+				(init?.headers as Record<string, string> | undefined)
+					?.Authorization,
+			).toBe('Bearer gho_sub')
+		}
+	})
 })

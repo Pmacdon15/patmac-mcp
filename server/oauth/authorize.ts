@@ -2,13 +2,18 @@ import type { VercelRequest, VercelResponse } from '@vercel/node'
 import {
 	constantTimeEqual,
 	escapeHtml,
+	getBaseUrl,
 	parseFlexibleBody,
+	type SignedTokenPayload,
 	setCorsHeaders,
 	signToken,
+	verifyToken,
 } from '../../lib/oauth'
 import { withSentry } from '../../lib/sentry'
+import type { ClerkApproval } from '../../lib/subscriber'
 
 const AUTH_CODE_TTL_SECONDS = 600 // 10 minutes
+const APPROVAL_TOKEN_TTL_SECONDS = 600 // 10 minutes
 const DEFAULT_SCOPE = 'github:commit offline_access'
 
 interface AuthFormParams {
@@ -80,9 +85,69 @@ function pkceError(params: AuthFormParams): string | null {
 	return null
 }
 
+/**
+ * The Clerk side of the approval page. `approval` is undefined when Clerk is
+ * not configured (the page is then exactly the owner's passphrase page), null
+ * when Clerk is configured but nobody is signed in.
+ */
+interface ClerkPageContext {
+	approval: ClerkApproval | null
+	/** Signed approval_token, present only for a signed-in paying subscriber. */
+	approvalToken?: string
+	signInUrl: string
+}
+
+interface ApprovalTokenPayload extends SignedTokenPayload {
+	typ: 'approval'
+	sub: string
+	client_id: string
+	redirect_uri: string
+	code_challenge: string
+}
+
+function hiddenOAuthFields(params: AuthFormParams): string {
+	return `<input type="hidden" name="client_id" value="${escapeHtml(params.client_id)}" />
+      <input type="hidden" name="redirect_uri" value="${escapeHtml(params.redirect_uri)}" />
+      <input type="hidden" name="state" value="${escapeHtml(params.state)}" />
+      <input type="hidden" name="code_challenge" value="${escapeHtml(params.code_challenge)}" />
+      <input type="hidden" name="code_challenge_method" value="${escapeHtml(params.code_challenge_method)}" />
+      <input type="hidden" name="scope" value="${escapeHtml(params.scope || DEFAULT_SCOPE)}" />
+      <input type="hidden" name="client_name" value="${escapeHtml(params.client_name)}" />`
+}
+
+function renderSubscriberSection(
+	params: AuthFormParams,
+	clerk: ClerkPageContext,
+): string {
+	const { approval } = clerk
+	if (!approval) {
+		return `<section class="subscriber">
+      <p>Subscribers sign in with their Patmac MCP account to connect.</p>
+      <a class="button" href="${escapeHtml(clerk.signInUrl)}">Sign in or create an account</a>
+    </section>`
+	}
+	const who = escapeHtml(approval.email || 'your account')
+	if (!approval.hasPaidFeature || !clerk.approvalToken) {
+		return `<section class="subscriber">
+      <p>You're signed in as <strong>${who}</strong>, but this account doesn't have an active Patmac MCP subscription yet.</p>
+      <a class="button" href="/pricing">See plans and subscribe</a>
+    </section>`
+	}
+	return `<section class="subscriber">
+      <form method="POST" action="/api/oauth/authorize">
+      ${hiddenOAuthFields(params)}
+      <input type="hidden" name="approval_token" value="${escapeHtml(clerk.approvalToken)}" />
+      <button type="submit">Approve as ${who}</button>
+      </form>
+      <p class="note">Tools run with the GitHub and Google accounts you connected to your Patmac MCP account.</p>
+    </section>`
+}
+
 function renderApprovalHtml(
 	params: AuthFormParams,
 	errorMessage?: string,
+	clerk?: ClerkPageContext,
+	ownerError = false,
 ): string {
 	const displayClient = escapeHtml(
 		params.client_name || params.client_id || 'MCP Client',
@@ -203,6 +268,30 @@ function renderApprovalHtml(
       cursor: pointer;
     }
     button:hover { background: var(--accent-hover); }
+    .button {
+      display: block;
+      text-align: center;
+      text-decoration: none;
+      padding: 0.65rem 1rem;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 0.95rem;
+      font-weight: 600;
+    }
+    .button:hover { background: var(--accent-hover); }
+    .subscriber { margin-bottom: 1rem; }
+    .note { margin: 0.75rem 0 0; font-size: 0.82rem; }
+    details.owner {
+      border-top: 1px solid var(--border);
+      padding-top: 0.75rem;
+    }
+    details.owner summary {
+      cursor: pointer;
+      font-size: 0.88rem;
+      color: var(--muted);
+      margin-bottom: 0.75rem;
+    }
   </style>
 </head>
 <body>
@@ -215,24 +304,168 @@ function renderApprovalHtml(
       <div><span class="label-key">Scopes:</span> ${displayScopes}</div>
     </div>
     ${errorBlock}
+    ${clerk ? renderSubscriberSection(params, clerk) : ''}
+    ${clerk ? `<details class="owner"${ownerError ? ' open' : ''}><summary>Owner sign-in</summary>` : ''}
     <form method="POST" action="/api/oauth/authorize">
-      <input type="hidden" name="client_id" value="${escapeHtml(params.client_id)}" />
-      <input type="hidden" name="redirect_uri" value="${escapeHtml(params.redirect_uri)}" />
-      <input type="hidden" name="state" value="${escapeHtml(params.state)}" />
-      <input type="hidden" name="code_challenge" value="${escapeHtml(params.code_challenge)}" />
-      <input type="hidden" name="code_challenge_method" value="${escapeHtml(params.code_challenge_method)}" />
-      <input type="hidden" name="scope" value="${escapeHtml(params.scope || DEFAULT_SCOPE)}" />
-      <input type="hidden" name="client_name" value="${escapeHtml(params.client_name)}" />
+      ${hiddenOAuthFields(params)}
       <label for="passphrase">Approval Passphrase (<code>MCP_AUTH_TOKEN</code>)</label>
-      <input id="passphrase" name="passphrase" type="password" autocomplete="current-password" required autofocus />
+      <input id="passphrase" name="passphrase" type="password" autocomplete="current-password" required${clerk ? '' : ' autofocus'} />
       <button type="submit">Approve &amp; Connect</button>
     </form>
+    ${clerk ? '</details>' : ''}
   </main>
 </body>
 </html>`
 }
 
-async function handler(req: VercelRequest, res: VercelResponse) {
+function authorizeUrl(req: VercelRequest, params: AuthFormParams): string {
+	const url = new URL('/api/oauth/authorize', getBaseUrl(req))
+	for (const key of [
+		'client_id',
+		'redirect_uri',
+		'state',
+		'code_challenge',
+		'code_challenge_method',
+		'scope',
+		'client_name',
+	] as const) {
+		if (params[key]) url.searchParams.set(key, params[key])
+	}
+	return url.toString()
+}
+
+function clerkPageContext(
+	req: VercelRequest,
+	params: AuthFormParams,
+	approval: ClerkApproval | null | undefined,
+	secret: string,
+): ClerkPageContext | undefined {
+	if (approval === undefined) return undefined
+	const signInUrl = `/sign-in?redirect_url=${encodeURIComponent(authorizeUrl(req, params))}`
+	if (!approval?.hasPaidFeature) return { approval, signInUrl }
+	const approvalToken = signToken(
+		{
+			typ: 'approval',
+			sub: approval.userId,
+			client_id: params.client_id,
+			redirect_uri: params.redirect_uri,
+			code_challenge: params.code_challenge,
+			exp: Math.floor(Date.now() / 1000) + APPROVAL_TOKEN_TTL_SECONDS,
+		},
+		secret,
+	)
+	return { approval, approvalToken, signInUrl }
+}
+
+function sendApprovalPage(
+	req: VercelRequest,
+	res: VercelResponse,
+	status: number,
+	params: AuthFormParams,
+	approval: ClerkApproval | null | undefined,
+	secret: string,
+	errorMessage?: string,
+	ownerError = false,
+) {
+	setApprovalPageHeaders(res)
+	return res
+		.status(status)
+		.send(
+			renderApprovalHtml(
+				params,
+				errorMessage,
+				clerkPageContext(req, params, approval, secret),
+				ownerError,
+			),
+		)
+}
+
+/**
+ * Checks a subscriber's approval POST against the live Clerk session: the
+ * form is never trusted on its own. Returns an error message, or null when
+ * the approval is good.
+ */
+function subscriberApprovalError(
+	approvalToken: string,
+	params: AuthFormParams,
+	approval: ClerkApproval | null | undefined,
+	secret: string,
+): string | null {
+	if (approval === undefined) {
+		return 'Subscriber sign-in is not available on this server.'
+	}
+	if (approval === null) {
+		return 'You are signed out. Sign in again to approve this connection.'
+	}
+	if (!approval.hasPaidFeature) {
+		return 'This account does not have an active Patmac MCP subscription.'
+	}
+	const payload = verifyToken<ApprovalTokenPayload>(
+		approvalToken,
+		secret,
+		'approval',
+	)
+	if (!payload) {
+		return 'This approval has expired. Please approve again.'
+	}
+	if (
+		payload.sub !== approval.userId ||
+		payload.client_id !== params.client_id ||
+		payload.redirect_uri !== params.redirect_uri ||
+		payload.code_challenge !== params.code_challenge
+	) {
+		return 'This approval does not match your session. Please approve again.'
+	}
+	return null
+}
+
+function redirectWithCode(
+	res: VercelResponse,
+	params: AuthFormParams,
+	secret: string,
+	subscriberId?: string,
+) {
+	const code = signToken(
+		{
+			typ: 'code',
+			client_id: params.client_id,
+			redirect_uri: params.redirect_uri,
+			code_challenge: params.code_challenge,
+			code_challenge_method: params.code_challenge_method,
+			scope: params.scope,
+			...(subscriberId ? { sub: subscriberId, role: 'subscriber' } : {}),
+			exp: Math.floor(Date.now() / 1000) + AUTH_CODE_TTL_SECONDS,
+		},
+		secret,
+	)
+
+	const redirectUrl = new URL(params.redirect_uri)
+	redirectUrl.searchParams.set('code', code)
+	if (params.state) {
+		redirectUrl.searchParams.set('state', params.state)
+	}
+
+	res.setHeader('Cache-Control', 'no-store')
+	res.setHeader('Location', redirectUrl.toString())
+	return res.status(302).end()
+}
+
+function paramsProblem(params: AuthFormParams): string | null {
+	if (!params.redirect_uri || !isAllowedRedirectUri(params.redirect_uri)) {
+		return 'A valid https:// (or localhost http://) redirect_uri is required.'
+	}
+	return pkceError(params)
+}
+
+/**
+ * `approval` comes from the Clerk session in the Next.js route: undefined when
+ * Clerk is not configured, null when nobody is signed in.
+ */
+async function handler(
+	req: VercelRequest,
+	res: VercelResponse,
+	approval?: ClerkApproval | null,
+) {
 	setCorsHeaders(req, res, 'GET, POST, OPTIONS')
 
 	if (req.method === 'OPTIONS') {
@@ -259,27 +492,15 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			client_name: getQueryString(req.query.client_name),
 		}
 
-		if (
-			!params.redirect_uri ||
-			!isAllowedRedirectUri(params.redirect_uri)
-		) {
+		const problem = paramsProblem(params)
+		if (problem) {
 			return res.status(400).json({
 				error: 'invalid_request',
-				error_description:
-					'A valid https:// (or localhost http://) redirect_uri is required.',
+				error_description: problem,
 			})
 		}
 
-		const pkceProblem = pkceError(params)
-		if (pkceProblem) {
-			return res.status(400).json({
-				error: 'invalid_request',
-				error_description: pkceProblem,
-			})
-		}
-
-		setApprovalPageHeaders(res)
-		return res.status(200).send(renderApprovalHtml(params))
+		return sendApprovalPage(req, res, 200, params, approval, secret)
 	}
 
 	if (req.method === 'POST') {
@@ -303,60 +524,50 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			client_name: body.client_name ?? '',
 		}
 
-		if (
-			!params.redirect_uri ||
-			!isAllowedRedirectUri(params.redirect_uri)
-		) {
+		const problem = paramsProblem(params)
+		if (problem) {
 			return res.status(400).json({
 				error: 'invalid_request',
-				error_description:
-					'A valid https:// (or localhost http://) redirect_uri is required.',
+				error_description: problem,
 			})
 		}
 
-		const pkceProblem = pkceError(params)
-		if (pkceProblem) {
-			return res.status(400).json({
-				error: 'invalid_request',
-				error_description: pkceProblem,
-			})
+		if (body.approval_token !== undefined) {
+			const failure = subscriberApprovalError(
+				body.approval_token,
+				params,
+				approval,
+				secret,
+			)
+			if (failure || !approval) {
+				return sendApprovalPage(
+					req,
+					res,
+					403,
+					params,
+					approval,
+					secret,
+					failure ?? undefined,
+				)
+			}
+			return redirectWithCode(res, params, secret, approval.userId)
 		}
 
 		const passphrase = body.passphrase ?? ''
 		if (!passphrase || !constantTimeEqual(passphrase, secret)) {
-			setApprovalPageHeaders(res)
-			return res
-				.status(401)
-				.send(
-					renderApprovalHtml(
-						params,
-						'Invalid passphrase. Please enter your MCP_AUTH_TOKEN.',
-					),
-				)
+			return sendApprovalPage(
+				req,
+				res,
+				401,
+				params,
+				approval,
+				secret,
+				'Invalid passphrase. Please enter your MCP_AUTH_TOKEN.',
+				true,
+			)
 		}
 
-		const code = signToken(
-			{
-				typ: 'code',
-				client_id: params.client_id,
-				redirect_uri: params.redirect_uri,
-				code_challenge: params.code_challenge,
-				code_challenge_method: params.code_challenge_method,
-				scope: params.scope,
-				exp: Math.floor(Date.now() / 1000) + AUTH_CODE_TTL_SECONDS,
-			},
-			secret,
-		)
-
-		const redirectUrl = new URL(params.redirect_uri)
-		redirectUrl.searchParams.set('code', code)
-		if (params.state) {
-			redirectUrl.searchParams.set('state', params.state)
-		}
-
-		res.setHeader('Cache-Control', 'no-store')
-		res.setHeader('Location', redirectUrl.toString())
-		return res.status(302).end()
+		return redirectWithCode(res, params, secret)
 	}
 
 	res.setHeader('Allow', 'GET, POST, OPTIONS')

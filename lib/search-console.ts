@@ -8,6 +8,10 @@
  * short-lived access token (cached until shortly before it expires), so the
  * tools see exactly the properties that Google account can see. Callers are
  * already authenticated by the MCP endpoint itself (MCP_AUTH_TOKEN / OAuth).
+ *
+ * Subscribers never use those credentials: the MCP endpoint passes the Google
+ * access token of the account they connected to Clerk as `accessToken`, and
+ * the tools see only that account's properties.
  */
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
@@ -15,7 +19,7 @@ const SEARCH_CONSOLE_API = 'https://searchconsole.googleapis.com'
 const USER_AGENT = 'github-signed-commit-mcp/1.1.0'
 const REQUEST_TIMEOUT_MS = 30_000
 
-const SEARCH_CONSOLE_SCOPES = [
+export const SEARCH_CONSOLE_SCOPES = [
 	'https://www.googleapis.com/auth/webmasters.readonly',
 	'https://www.googleapis.com/auth/webmasters',
 ]
@@ -384,8 +388,18 @@ async function googleAccessToken(now = Date.now()): Promise<string> {
 	return json.access_token
 }
 
-async function searchConsole<T>(path: string, body?: unknown): Promise<T> {
-	const token = await googleAccessToken()
+/** Whose Google account a call uses: a subscriber's token, or the owner's. */
+export interface SearchConsoleContext {
+	/** A subscriber's Google OAuth access token. Leave out for the owner. */
+	accessToken?: string
+}
+
+async function searchConsole<T>(
+	ctx: SearchConsoleContext,
+	path: string,
+	body?: unknown,
+): Promise<T> {
+	const token = ctx.accessToken ?? (await googleAccessToken())
 	const response = await fetch(`${SEARCH_CONSOLE_API}${path}`, {
 		method: body === undefined ? 'GET' : 'POST',
 		headers: {
@@ -403,11 +417,15 @@ async function searchConsole<T>(path: string, body?: unknown): Promise<T> {
 		error?: { message?: string }
 	}
 	if (!response.ok) {
-		if (response.status === 401) cachedAccess = null
-		const hint =
-			response.status === 403
-				? ' Check the siteUrl with search_console_list_sites: this Google account may not have access to that property.'
-				: ''
+		if (response.status === 401 && !ctx.accessToken) cachedAccess = null
+		let hint = ''
+		if (response.status === 403) {
+			hint =
+				' Check the siteUrl with search_console_list_sites: this Google account may not have access to that property.'
+		} else if (response.status === 401 && ctx.accessToken) {
+			hint =
+				' Google refused your connected Google account; reconnect it (with the Search Console scope) and try again.'
+		}
 		throw new Error(
 			`Google Search Console HTTP ${response.status}: ${json.error?.message ?? response.statusText}.${hint}`,
 		)
@@ -434,8 +452,9 @@ export function defaultRange(now = new Date()) {
 
 type SiteEntry = { siteUrl: string; permissionLevel: string }
 
-async function listSites() {
+async function listSites(ctx: SearchConsoleContext) {
 	const { siteEntry = [] } = await searchConsole<{ siteEntry?: SiteEntry[] }>(
+		ctx,
 		'/webmasters/v3/sites',
 	)
 	const sites = [...siteEntry].sort((a, b) =>
@@ -452,7 +471,10 @@ type AnalyticsRow = {
 	position: number
 }
 
-async function searchAnalytics(args: Record<string, unknown>) {
+async function searchAnalytics(
+	ctx: SearchConsoleContext,
+	args: Record<string, unknown>,
+) {
 	const siteUrl = requireString(args.siteUrl, 'siteUrl')
 	const endDate =
 		optionalDate(args.endDate, 'endDate') ?? defaultRange().endDate
@@ -533,7 +555,7 @@ async function searchAnalytics(args: Record<string, unknown>) {
 	const { rows = [], responseAggregationType } = await searchConsole<{
 		rows?: AnalyticsRow[]
 		responseAggregationType?: string
-	}>(`${sitePath(siteUrl)}/searchAnalytics/query`, {
+	}>(ctx, `${sitePath(siteUrl)}/searchAnalytics/query`, {
 		startDate,
 		endDate,
 		dimensions,
@@ -579,13 +601,16 @@ async function searchAnalytics(args: Record<string, unknown>) {
 	}
 }
 
-async function inspectUrl(args: Record<string, unknown>) {
+async function inspectUrl(
+	ctx: SearchConsoleContext,
+	args: Record<string, unknown>,
+) {
 	const siteUrl = requireString(args.siteUrl, 'siteUrl')
 	const url = requireHttpUrl(args.url, 'url')
 	const languageCode = optionalString(args.languageCode, 'languageCode', 20)
 	const { inspectionResult } = await searchConsole<{
 		inspectionResult?: Record<string, unknown>
-	}>('/v1/urlInspection/index:inspect', {
+	}>(ctx, '/v1/urlInspection/index:inspect', {
 		inspectionUrl: url,
 		siteUrl,
 		languageCode,
@@ -593,7 +618,10 @@ async function inspectUrl(args: Record<string, unknown>) {
 	return { url, siteUrl, inspectionResult: inspectionResult ?? {} }
 }
 
-async function listSitemaps(args: Record<string, unknown>) {
+async function listSitemaps(
+	ctx: SearchConsoleContext,
+	args: Record<string, unknown>,
+) {
 	const siteUrl = requireString(args.siteUrl, 'siteUrl')
 	const sitemapIndex =
 		args.sitemapIndex === undefined || args.sitemapIndex === ''
@@ -604,23 +632,24 @@ async function listSitemaps(args: Record<string, unknown>) {
 		: ''
 	const { sitemap = [] } = await searchConsole<{
 		sitemap?: Array<Record<string, unknown>>
-	}>(`${sitePath(siteUrl)}/sitemaps${query}`)
+	}>(ctx, `${sitePath(siteUrl)}/sitemaps${query}`)
 	return { siteUrl, count: sitemap.length, sitemaps: sitemap }
 }
 
 export async function handleSearchConsoleTool(
 	toolName: string,
 	args: Record<string, unknown>,
+	ctx: SearchConsoleContext = {},
 ): Promise<unknown> {
 	switch (toolName) {
 		case 'search_console_list_sites':
-			return listSites()
+			return listSites(ctx)
 		case 'search_console_search_analytics':
-			return searchAnalytics(args)
+			return searchAnalytics(ctx, args)
 		case 'search_console_inspect_url':
-			return inspectUrl(args)
+			return inspectUrl(ctx, args)
 		case 'search_console_list_sitemaps':
-			return listSitemaps(args)
+			return listSitemaps(ctx, args)
 		default:
 			throw new Error(`Unknown Search Console tool: ${toolName}`)
 	}

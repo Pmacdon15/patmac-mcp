@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signToken } from '../lib/oauth'
+import { SEARCH_CONSOLE_SCOPES } from '../lib/search-console'
+import { getSubscriberOauthToken, userHasPaidFeature } from '../lib/subscriber'
 import mcpHandler from '../server/mcp'
 import { createMockReq, createMockRes, makeFetchResponse } from './helpers'
+
+vi.mock('../lib/subscriber', () => ({
+	userHasPaidFeature: vi.fn(),
+	getSubscriberOauthToken: vi.fn(),
+}))
 
 const AUTH_SECRET = 'static-mcp-secret'
 const BASE_HEADERS = {
@@ -596,5 +603,384 @@ describe('api/mcp', () => {
 			'Google Colab is not configured:',
 		)
 		expect(fetch).not.toHaveBeenCalled()
+	})
+})
+
+describe('api/mcp for subscribers', () => {
+	const originalEnv = { ...process.env }
+	const USER = 'user_paid'
+	const SUBSCRIBER_TOOLS = [
+		'commit_signed_files',
+		'get_branch_head',
+		'archive_repository',
+		'unarchive_repository',
+		'search_console_list_sites',
+		'search_console_search_analytics',
+		'search_console_inspect_url',
+		'search_console_list_sitemaps',
+	]
+
+	function subscriberToken(claims: Record<string, unknown> = {}) {
+		return signToken(
+			{
+				typ: 'access',
+				client_id: 'mcp-sub',
+				scope: 'github:commit offline_access',
+				sub: USER,
+				role: 'subscriber',
+				exp: Math.floor(Date.now() / 1000) + 300,
+				...claims,
+			},
+			AUTH_SECRET,
+		)
+	}
+
+	async function call(
+		body: unknown,
+		token = subscriberToken(),
+	): Promise<{
+		statusCode: number
+		headers: Record<string, unknown>
+		body: unknown
+	}> {
+		const res = createMockRes()
+		await mcpHandler(
+			createMockReq({
+				method: 'POST',
+				headers: authHeaders(token),
+				body,
+			}),
+			res.res,
+		)
+		return res.state
+	}
+
+	function toolCall(name: string, args: Record<string, unknown> = {}) {
+		return {
+			jsonrpc: '2.0',
+			id: 7,
+			method: 'tools/call',
+			params: { name, arguments: args },
+		}
+	}
+
+	function toolText(body: unknown) {
+		const result = (
+			body as {
+				result: { isError?: boolean; content: Array<{ text: string }> }
+			}
+		).result
+		return {
+			isError: result.isError === true,
+			text: result.content[0].text,
+		}
+	}
+
+	beforeEach(() => {
+		process.env.MCP_AUTH_TOKEN = AUTH_SECRET
+		process.env.GITHUB_TOKEN = 'ghp_owner_token'
+		process.env.GOOGLE_CLIENT_ID = 'owner-client'
+		process.env.GOOGLE_CLIENT_SECRET = 'owner-secret'
+		process.env.GOOGLE_REFRESH_TOKEN = 'owner-refresh'
+		vi.stubGlobal('fetch', vi.fn())
+		vi.mocked(userHasPaidFeature).mockResolvedValue(true)
+		vi.mocked(getSubscriberOauthToken).mockImplementation(
+			async (_userId, provider) =>
+				provider === 'github' ? 'gho_subscriber' : 'ya29.subscriber',
+		)
+	})
+
+	afterEach(() => {
+		process.env = { ...originalEnv }
+		vi.unstubAllGlobals()
+	})
+
+	it('lists only the subscriber tools, worded for their own accounts', async () => {
+		const res = await call({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+		expect(res.statusCode).toBe(200)
+		const tools = (
+			res.body as {
+				result: { tools: Array<{ name: string; description: string }> }
+			}
+		).result.tools
+		expect(tools.map((t) => t.name).sort()).toEqual(
+			[...SUBSCRIBER_TOOLS].sort(),
+		)
+		for (const tool of tools) {
+			expect(tool.description).not.toContain('GITHUB_TOKEN')
+			expect(tool.description).not.toContain("owner's Google account")
+		}
+		expect(userHasPaidFeature).toHaveBeenCalledWith(USER)
+	})
+
+	it('refuses owner-only Vercel and Colab tools as unknown', async () => {
+		for (const name of ['vercel_list_projects', 'colab_get_subscription']) {
+			const res = await call(toolCall(name))
+			expect(res.body).toMatchObject({
+				error: { code: -32602, message: `Unknown tool: ${name}` },
+			})
+		}
+		expect(fetch).not.toHaveBeenCalled()
+		expect(getSubscriberOauthToken).not.toHaveBeenCalled()
+	})
+
+	it('returns 403 insufficient_scope when the subscription is not active', async () => {
+		vi.mocked(userHasPaidFeature).mockResolvedValue(false)
+		const res = await call({ jsonrpc: '2.0', id: 1, method: 'ping' })
+		expect(res.statusCode).toBe(403)
+		expect(String(res.headers['www-authenticate'])).toContain(
+			'error="insufficient_scope"',
+		)
+		expect(String(res.headers['www-authenticate'])).toContain(
+			'subscription is not active',
+		)
+		expect(res.body).toMatchObject({
+			jsonrpc: '2.0',
+			id: null,
+			error: { code: -32003 },
+		})
+		expect(
+			(res.body as { error: { message: string } }).error.message,
+		).toContain('https://gh-mcp.patmac.ca/pricing')
+		expect(fetch).not.toHaveBeenCalled()
+	})
+
+	it('refuses tokens that claim a subscriber without naming one', async () => {
+		for (const token of [
+			subscriberToken({ sub: undefined }),
+			subscriberToken({ sub: '' }),
+			subscriberToken({ sub: 42 }),
+		]) {
+			const res = await call(
+				{ jsonrpc: '2.0', id: 1, method: 'ping' },
+				token,
+			)
+			expect(res.statusCode).toBe(401)
+			expect(String(res.headers['www-authenticate'])).toContain(
+				'error="invalid_token"',
+			)
+		}
+		expect(userHasPaidFeature).not.toHaveBeenCalled()
+	})
+
+	it('treats a token with a subject but no role as a subscriber', async () => {
+		const res = await call(
+			{ jsonrpc: '2.0', id: 1, method: 'tools/list' },
+			subscriberToken({ role: undefined }),
+		)
+		const tools = (res.body as { result: { tools: unknown[] } }).result
+			.tools
+		expect(tools).toHaveLength(SUBSCRIBER_TOOLS.length)
+	})
+
+	it("runs get_branch_head with the subscriber's GitHub token, never GITHUB_TOKEN", async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(
+			makeFetchResponse({
+				data: {
+					repository: {
+						ref: {
+							name: 'main',
+							target: {
+								oid: 'abc123',
+								message: 'm',
+								committedDate: '2026-01-01T00:00:00Z',
+								url: 'https://github.com/o/r/commit/abc123',
+							},
+						},
+					},
+				},
+			}),
+		)
+		const res = await call(
+			toolCall('get_branch_head', {
+				owner: 'o',
+				repo: 'r',
+				branch: 'main',
+			}),
+		)
+		expect(toolText(res.body)).toMatchObject({ isError: false })
+		expect(toolText(res.body).text).toContain('abc123')
+		expect(getSubscriberOauthToken).toHaveBeenCalledWith(USER, 'github')
+		const init = vi.mocked(fetch).mock.calls[0][1] ?? {}
+		expect((init.headers as Record<string, string>).Authorization).toBe(
+			'Bearer gho_subscriber',
+		)
+	})
+
+	it("commits and archives with the subscriber's GitHub token", async () => {
+		const fetchMock = vi.mocked(fetch)
+		fetchMock.mockResolvedValueOnce(
+			makeFetchResponse({
+				data: {
+					createCommitOnBranch: {
+						commit: {
+							oid: 'def456',
+							url: 'https://github.com/o/r/commit/def456',
+							signature: null,
+						},
+					},
+				},
+			}),
+		)
+		const commit = await call(
+			toolCall('commit_signed_files', {
+				owner: 'o',
+				repo: 'r',
+				branch: 'main',
+				message: 'hi',
+				expectedHeadOid: 'abc',
+				additions: [{ path: 'a.txt', content: 'x' }],
+			}),
+		)
+		expect(toolText(commit.body).text).toContain('def456')
+
+		fetchMock.mockResolvedValueOnce(
+			makeFetchResponse('forbidden', { status: 403 }),
+		)
+		const archive = await call(
+			toolCall('archive_repository', {
+				owner: 'o',
+				repo: 'r',
+				confirm: 'o/r',
+			}),
+		)
+		const result = toolText(archive.body)
+		expect(result.isError).toBe(true)
+		expect(result.text).toContain('your connected GitHub account needs')
+		expect(result.text).not.toContain('GITHUB_TOKEN')
+
+		for (const [, init] of fetchMock.mock.calls) {
+			expect(
+				(init?.headers as Record<string, string> | undefined)
+					?.Authorization,
+			).toBe('Bearer gho_subscriber')
+		}
+	})
+
+	it("explains GitHub permission errors in terms of the subscriber's account", async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(
+			makeFetchResponse({
+				errors: [{ message: 'Resource not accessible by integration' }],
+			}),
+		)
+		const res = await call(
+			toolCall('get_branch_head', {
+				owner: 'o',
+				repo: 'r',
+				branch: 'main',
+			}),
+		)
+		const result = toolText(res.body)
+		expect(result.isError).toBe(true)
+		expect(result.text).toContain('Resource not accessible by integration')
+		expect(result.text).toContain('Your connected GitHub account')
+		expect(result.text).toContain('https://gh-mcp.patmac.ca/account')
+		expect(result.text).not.toContain('GITHUB_TOKEN')
+	})
+
+	it("runs Search Console tools with the subscriber's Google token only", async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(
+			makeFetchResponse({
+				siteEntry: [
+					{
+						siteUrl: 'sc-domain:sub.example',
+						permissionLevel: 'siteOwner',
+					},
+				],
+			}),
+		)
+		const res = await call(toolCall('search_console_list_sites'))
+		expect(toolText(res.body)).toMatchObject({ isError: false })
+		expect(toolText(res.body).text).toContain('sc-domain:sub.example')
+		expect(getSubscriberOauthToken).toHaveBeenCalledWith(
+			USER,
+			'google',
+			SEARCH_CONSOLE_SCOPES,
+		)
+		expect(fetch).toHaveBeenCalledTimes(1)
+		const [url, init] = vi.mocked(fetch).mock.calls[0]
+		expect(String(url)).toContain('searchconsole.googleapis.com')
+		expect(
+			(init?.headers as Record<string, string> | undefined)
+				?.Authorization,
+		).toBe('Bearer ya29.subscriber')
+	})
+
+	it('asks the subscriber to connect accounts that are missing', async () => {
+		vi.mocked(getSubscriberOauthToken).mockResolvedValue(null)
+
+		const github = toolText(
+			(
+				await call(
+					toolCall('get_branch_head', {
+						owner: 'o',
+						repo: 'r',
+						branch: 'main',
+					}),
+				)
+			).body,
+		)
+		expect(github.isError).toBe(true)
+		expect(github.text).toContain('No GitHub account is connected')
+		expect(github.text).toContain('https://gh-mcp.patmac.ca/account')
+
+		const google = toolText(
+			(await call(toolCall('search_console_list_sites'))).body,
+		)
+		expect(google.isError).toBe(true)
+		expect(google.text).toContain('Search Console')
+		expect(google.text).toContain('https://gh-mcp.patmac.ca/account')
+
+		expect(fetch).not.toHaveBeenCalled()
+	})
+
+	it('unarchives a repository with the subscriber token', async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(
+				makeFetchResponse({
+					full_name: 'o/r',
+					html_url: 'https://github.com/o/r',
+					archived: true,
+				}),
+			)
+			.mockResolvedValueOnce(
+				makeFetchResponse({
+					full_name: 'o/r',
+					html_url: 'https://github.com/o/r',
+					archived: false,
+				}),
+			)
+		const res = await call(
+			toolCall('unarchive_repository', {
+				owner: 'o',
+				repo: 'r',
+				confirm: 'o/r',
+			}),
+		)
+		expect(toolText(res.body)).toMatchObject({ isError: false })
+		expect(JSON.parse(toolText(res.body).text)).toMatchObject({
+			archived: false,
+			changed: true,
+		})
+	})
+
+	it('reports Clerk failures as tool errors', async () => {
+		vi.mocked(getSubscriberOauthToken).mockRejectedValue(
+			new Error('Clerk is down'),
+		)
+		const result = toolText(
+			(await call(toolCall('archive_repository', { owner: 'o' }))).body,
+		)
+		expect(result).toEqual({ isError: true, text: 'Clerk is down' })
+	})
+
+	it('serves batches for subscribers', async () => {
+		const res = await call([
+			{ jsonrpc: '2.0', id: 1, method: 'ping' },
+			{ jsonrpc: '2.0', id: 2, method: 'tools/list' },
+		])
+		expect(res.statusCode).toBe(200)
+		expect(res.body).toHaveLength(2)
+		expect(userHasPaidFeature).toHaveBeenCalledTimes(1)
 	})
 })

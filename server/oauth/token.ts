@@ -8,6 +8,7 @@ import {
 	verifyToken,
 } from '../../lib/oauth'
 import { withSentry } from '../../lib/sentry'
+import { userHasPaidFeature } from '../../lib/subscriber'
 
 const ACCESS_TOKEN_TTL_SECONDS = 86400 // 1 day
 const REFRESH_TOKEN_TTL_SECONDS = 31536000 // 1 year
@@ -20,12 +21,36 @@ interface AuthCodePayload extends SignedTokenPayload {
 	code_challenge: string
 	code_challenge_method: string
 	scope: string
+	sub?: string
+	role?: string
 }
 
 interface RefreshTokenPayload extends SignedTokenPayload {
 	typ: 'refresh'
 	client_id: string
 	scope: string
+	sub?: string
+	role?: string
+}
+
+const INACTIVE_SUBSCRIPTION = 'Your Patmac MCP subscription is not active.'
+
+/**
+ * Subscriber grants carry the Clerk user id (`sub`) and `role: 'subscriber'`
+ * into every token issued from them. Owner grants carry neither. Returns null
+ * for a grant that claims to be a subscriber's but names no user.
+ */
+function subscriberClaims(payload: {
+	sub?: unknown
+	role?: unknown
+}): { sub?: string; role?: 'subscriber' } | null {
+	const hasSub = typeof payload.sub === 'string' && payload.sub.length > 0
+	if (payload.role === 'subscriber' || payload.sub !== undefined) {
+		return hasSub
+			? { sub: payload.sub as string, role: 'subscriber' }
+			: null
+	}
+	return {}
 }
 
 async function handler(req: VercelRequest, res: VercelResponse) {
@@ -116,12 +141,21 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			})
 		}
 
+		const claims = subscriberClaims(payload)
+		if (!claims) {
+			return res.status(400).json({
+				error: 'invalid_grant',
+				error_description: 'Invalid or expired authorization code.',
+			})
+		}
+
 		const scope = payload.scope || DEFAULT_SCOPE
 		const accessToken = signToken(
 			{
 				typ: 'access',
 				client_id: payload.client_id,
 				scope,
+				...claims,
 				exp: now + ACCESS_TOKEN_TTL_SECONDS,
 			},
 			secret,
@@ -131,6 +165,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 				typ: 'refresh',
 				client_id: payload.client_id,
 				scope,
+				...claims,
 				exp: now + REFRESH_TOKEN_TTL_SECONDS,
 			},
 			secret,
@@ -166,12 +201,28 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			})
 		}
 
+		const claims = subscriberClaims(payload)
+		if (!claims) {
+			return res.status(400).json({
+				error: 'invalid_grant',
+				error_description: 'Invalid or expired refresh_token.',
+			})
+		}
+		// A subscriber keeps access only while the subscription is current.
+		if (claims.sub && !(await userHasPaidFeature(claims.sub))) {
+			return res.status(400).json({
+				error: 'invalid_grant',
+				error_description: INACTIVE_SUBSCRIPTION,
+			})
+		}
+
 		const scope = payload.scope || DEFAULT_SCOPE
 		const accessToken = signToken(
 			{
 				typ: 'access',
 				client_id: payload.client_id,
 				scope,
+				...claims,
 				exp: now + ACCESS_TOKEN_TTL_SECONDS,
 			},
 			secret,

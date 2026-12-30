@@ -72,19 +72,23 @@ function scrubEvent<T extends Sentry.Event>(event: T): T {
 
 export const sentryEnabled = Boolean(dsn)
 
-type Handler = (
+type Handler<Extra extends unknown[] = []> = (
 	req: VercelRequest,
 	res: VercelResponse,
+	...extra: Extra
 ) => unknown | Promise<unknown>
 
 /**
  * Wraps a Vercel handler in a Sentry span, reports anything it throws
  * (and 5xx responses) and flushes before the function is frozen.
  */
-export function withSentry(name: string, handler: Handler): Handler {
+export function withSentry<Extra extends unknown[] = []>(
+	name: string,
+	handler: Handler<Extra>,
+): Handler<Extra> {
 	if (!dsn) return handler
 
-	return async (req, res) => {
+	return async (req, res, ...extra) => {
 		const path = (req.url ?? '').split('?')[0]
 		try {
 			return await Sentry.withIsolationScope(() =>
@@ -101,7 +105,7 @@ export function withSentry(name: string, handler: Handler): Handler {
 					},
 					async (span) => {
 						try {
-							const result = await handler(req, res)
+							const result = await handler(req, res, ...extra)
 							span.setAttribute(
 								'http.response.status_code',
 								res.statusCode,

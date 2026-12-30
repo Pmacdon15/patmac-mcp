@@ -185,6 +185,23 @@ describe('lib/sentry', () => {
 			expect(sentryMock.flush).toHaveBeenCalled()
 		})
 
+		it('passes extra handler arguments through', async () => {
+			const mod = await loadSentry({ SENTRY_DSN: DSN })
+			const inner = vi.fn(
+				(_req: VercelRequest, _res: VercelResponse, who?: string) =>
+					who,
+			)
+			const wrapped = mod.withSentry('oauth/authorize', inner)
+			await expect(
+				wrapped(
+					req(),
+					mockRes() as unknown as VercelResponse,
+					'user_1',
+				),
+			).resolves.toBe('user_1')
+			expect(inner.mock.calls[0][2]).toBe('user_1')
+		})
+
 		it('uses the function name when the request has no url or method', async () => {
 			const mod = await loadSentry({ SENTRY_DSN: DSN })
 			const wrapped = mod.withSentry('oauth/token', () => undefined)

@@ -13,10 +13,12 @@ import {
 } from '../lib/oauth'
 import {
 	handleSearchConsoleTool,
+	SEARCH_CONSOLE_SCOPES,
 	SEARCH_CONSOLE_TOOL_NAMES,
 	SEARCH_CONSOLE_TOOLS,
 } from '../lib/search-console'
 import { captureError, Sentry, withSentry } from '../lib/sentry'
+import { getSubscriberOauthToken, userHasPaidFeature } from '../lib/subscriber'
 import {
 	handleVercelTool,
 	VERCEL_TOOL_NAMES,
@@ -198,37 +200,80 @@ const TOOLS = [
 	...COLAB_TOOLS,
 ] as const
 
-function checkAuth(
-	req: VercelRequest,
-	expectedToken: string,
-): 'missing' | 'invalid' | 'valid' {
+/**
+ * Subscribers get the GitHub and Search Console tools, run with their own
+ * connected accounts. Vercel and Colab act on the owner's accounts, so they
+ * stay owner-only: not listed, and refused as unknown tools.
+ */
+function forSubscribers(text: string): string {
+	return text
+		.replace(/GITHUB_TOKEN/g, 'your connected GitHub account')
+		.replace(/the owner's Google account/g, 'your connected Google account')
+}
+
+const SUBSCRIBER_TOOLS = [
+	...GITHUB_TOOLS,
+	...GITHUB_REPO_TOOLS,
+	...SEARCH_CONSOLE_TOOLS,
+].map((tool) => ({ ...tool, description: forSubscribers(tool.description) }))
+
+const SUBSCRIBER_TOOL_NAMES: ReadonlySet<string> = new Set(
+	SUBSCRIBER_TOOLS.map((t) => t.name),
+)
+
+const INACTIVE_SUBSCRIPTION = 'Your Patmac MCP subscription is not active.'
+
+type Principal = { kind: 'owner' } | { kind: 'subscriber'; userId: string }
+
+interface RequestContext {
+	principal: Principal
+	baseUrl: string
+}
+
+type AuthResult =
+	| { state: 'missing' }
+	| { state: 'invalid' }
+	| { state: 'valid'; principal: Principal }
+
+function checkAuth(req: VercelRequest, expectedToken: string): AuthResult {
 	const header = req.headers.authorization
 	if (typeof header !== 'string') {
-		return 'missing'
+		return { state: 'missing' }
 	}
 
 	const match = header.match(/^Bearer\s+(.+)$/i)
 	if (!match) {
-		return 'invalid'
+		return { state: 'invalid' }
 	}
 
 	const providedToken = match[1].trim()
 	if (!providedToken) {
-		return 'missing'
+		return { state: 'missing' }
 	}
 
 	// Accept raw static MCP_AUTH_TOKEN (CLI/curl compatibility)
 	if (constantTimeEqual(providedToken, expectedToken)) {
-		return 'valid'
+		return { state: 'valid', principal: { kind: 'owner' } }
 	}
 
 	// Accept valid HMAC-signed OAuth access_token
 	const oauthPayload = verifyToken(providedToken, expectedToken, 'access')
 	if (oauthPayload) {
-		return 'valid'
+		// Owner tokens carry no subject; subscriber tokens carry the Clerk
+		// user id. A token that claims to be a subscriber's without one is
+		// refused rather than treated as the owner's.
+		if (oauthPayload.sub === undefined && oauthPayload.role === undefined) {
+			return { state: 'valid', principal: { kind: 'owner' } }
+		}
+		if (typeof oauthPayload.sub === 'string' && oauthPayload.sub) {
+			return {
+				state: 'valid',
+				principal: { kind: 'subscriber', userId: oauthPayload.sub },
+			}
+		}
 	}
 
-	return 'invalid'
+	return { state: 'invalid' }
 }
 
 function normalizeBranch(branch: string): string {
@@ -265,7 +310,14 @@ function assertNonEmptyString(value: unknown, fieldName: string): string {
 	return value.trim()
 }
 
-class GithubPermissionError extends Error {}
+class GithubPermissionError extends Error {
+	constructor(
+		message: string,
+		readonly githubMessages: string,
+	) {
+		super(message)
+	}
+}
 
 function permissionHint(messages: string): string | null {
 	if (!/resource not accessible/i.test(messages)) {
@@ -302,7 +354,7 @@ async function githubGraphQL<T>(
 		const messages = payload.errors.map((e) => e.message).join('; ')
 		const hint = permissionHint(messages)
 		if (hint) {
-			throw new GithubPermissionError(hint)
+			throw new GithubPermissionError(hint, messages)
 		}
 		throw new Error(`GitHub GraphQL error: ${messages}`)
 	}
@@ -546,6 +598,7 @@ function toolTextResult(data: unknown, isError = false) {
 
 async function handleRpcMessage(
 	msg: JsonRpcRequest,
+	ctx: RequestContext,
 ): Promise<JsonRpcResponse | null> {
 	if (
 		!msg ||
@@ -582,7 +635,10 @@ async function handleRpcMessage(
 		}
 
 		case 'tools/list': {
-			return jsonRpcResult(id, { tools: TOOLS })
+			return jsonRpcResult(id, {
+				tools:
+					ctx.principal.kind === 'owner' ? TOOLS : SUBSCRIBER_TOOLS,
+			})
 		}
 
 		case 'tools/call': {
@@ -599,7 +655,16 @@ async function handleRpcMessage(
 					op: 'mcp.tool',
 					attributes: { 'mcp.tool.name': toolName },
 				},
-				() => callTool(id, toolName, args),
+				() =>
+					ctx.principal.kind === 'owner'
+						? callTool(id, toolName, args)
+						: callSubscriberTool(
+								id,
+								toolName,
+								args,
+								ctx.principal.userId,
+								ctx.baseUrl,
+							),
 			)
 		}
 
@@ -668,18 +733,105 @@ async function callTool(
 
 		return jsonRpcError(id, -32602, `Unknown tool: ${toolName}`)
 	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err)
-		// A token missing permissions is a server configuration problem that
-		// the tool now explains to the caller; it is still logged below, but
-		// not reported to Sentry as an unhandled bug.
-		if (!(err instanceof GithubPermissionError)) {
-			captureError(err, { 'mcp.tool.name': toolName })
+		return toolFailure(id, toolName, err)
+	}
+}
+
+function toolFailure(
+	id: string | number | null,
+	toolName: string,
+	err: unknown,
+	message = err instanceof Error ? err.message : String(err),
+): JsonRpcResponse {
+	// A token missing permissions is a configuration problem that the tool
+	// now explains to the caller; it is still logged below, but not reported
+	// to Sentry as an unhandled bug.
+	if (!(err instanceof GithubPermissionError)) {
+		captureError(err, { 'mcp.tool.name': toolName })
+	}
+	Sentry.logger.warn('MCP tool call failed', {
+		tool: toolName,
+		error: message,
+	})
+	return jsonRpcResult(id, toolTextResult(message, true))
+}
+
+/**
+ * Tool calls for a paying subscriber. Every call runs with the GitHub or
+ * Google account the subscriber connected to Clerk, and never falls back to
+ * the owner's environment credentials.
+ */
+async function callSubscriberTool(
+	id: string | number | null,
+	toolName: string,
+	args: Record<string, unknown>,
+	userId: string,
+	baseUrl: string,
+): Promise<JsonRpcResponse> {
+	if (!SUBSCRIBER_TOOL_NAMES.has(toolName)) {
+		return jsonRpcError(id, -32602, `Unknown tool: ${toolName}`)
+	}
+
+	const accountUrl = `${baseUrl}/account`
+	try {
+		if (SEARCH_CONSOLE_TOOL_NAMES.has(toolName)) {
+			const accessToken = await getSubscriberOauthToken(
+				userId,
+				'google',
+				SEARCH_CONSOLE_SCOPES,
+			)
+			if (!accessToken) {
+				return jsonRpcResult(
+					id,
+					toolTextResult(
+						`No Google account with Search Console access is connected. Connect Google (allowing the Search Console scope) at ${accountUrl}, then try again.`,
+						true,
+					),
+				)
+			}
+			const result = await handleSearchConsoleTool(toolName, args, {
+				accessToken,
+			})
+			return jsonRpcResult(id, toolTextResult(result))
 		}
-		Sentry.logger.warn('MCP tool call failed', {
-			tool: toolName,
-			error: message,
-		})
-		return jsonRpcResult(id, toolTextResult(message, true))
+
+		const githubToken = await getSubscriberOauthToken(userId, 'github')
+		if (!githubToken) {
+			return jsonRpcResult(
+				id,
+				toolTextResult(
+					`No GitHub account is connected. Connect GitHub at ${accountUrl}, then try again.`,
+					true,
+				),
+			)
+		}
+
+		if (toolName === 'get_branch_head') {
+			const owner = assertNonEmptyString(args.owner, 'owner')
+			const repo = assertNonEmptyString(args.repo, 'repo')
+			const branch = assertNonEmptyString(args.branch, 'branch')
+			const head = await fetchBranchHead(owner, repo, branch, githubToken)
+			return jsonRpcResult(id, toolTextResult(head))
+		}
+
+		if (GITHUB_REPO_TOOL_NAMES.has(toolName)) {
+			const result = await handleGithubRepoTool(
+				toolName,
+				args,
+				githubToken,
+				{ tokenLabel: 'your connected GitHub account' },
+			)
+			return jsonRpcResult(id, toolTextResult(result))
+		}
+
+		const commit = await commitSignedFiles(args, githubToken)
+		return jsonRpcResult(id, toolTextResult(commit))
+	} catch (err) {
+		const message =
+			err instanceof GithubPermissionError
+				? `GitHub GraphQL error: ${err.githubMessages}. Your connected GitHub account can't do this on that repository. Check it has access (reconnect GitHub at ${accountUrl} if needed), then retry.`
+				: undefined
+		return toolFailure(id, toolName, err, message)
 	}
 }
 
@@ -735,17 +887,40 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			)
 	}
 
-	const authState = checkAuth(req, expectedToken)
-	if (authState !== 'valid') {
-		const baseUrl = getBaseUrl(req)
-		const baseChallenge = `Bearer realm="${SERVER_NAME}", resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`
+	const auth = checkAuth(req, expectedToken)
+	const baseUrl = getBaseUrl(req)
+	const baseChallenge = `Bearer realm="${SERVER_NAME}", resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`
+	if (auth.state !== 'valid') {
 		const wwwAuth =
-			authState === 'invalid'
+			auth.state === 'invalid'
 				? `${baseChallenge}, error="invalid_token"`
 				: baseChallenge
 		res.setHeader('WWW-Authenticate', wwwAuth)
 		return res.status(401).json(jsonRpcError(null, -32001, 'Unauthorized'))
 	}
+
+	// A subscriber's token outlives a cancelled plan, so every request
+	// re-checks the subscription (cached for a few minutes per user).
+	if (
+		auth.principal.kind === 'subscriber' &&
+		!(await userHasPaidFeature(auth.principal.userId))
+	) {
+		res.setHeader(
+			'WWW-Authenticate',
+			`${baseChallenge}, error="insufficient_scope", error_description="${INACTIVE_SUBSCRIPTION}"`,
+		)
+		return res
+			.status(403)
+			.json(
+				jsonRpcError(
+					null,
+					-32003,
+					`${INACTIVE_SUBSCRIPTION} Subscribe or renew at ${baseUrl}/pricing.`,
+				),
+			)
+	}
+
+	const ctx: RequestContext = { principal: auth.principal, baseUrl }
 
 	let body: unknown
 	try {
@@ -762,7 +937,9 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 		}
 		const responses = (
 			await Promise.all(
-				body.map((item) => handleRpcMessage(item as JsonRpcRequest)),
+				body.map((item) =>
+					handleRpcMessage(item as JsonRpcRequest, ctx),
+				),
 			)
 		).filter((r): r is JsonRpcResponse => r !== null)
 
@@ -772,7 +949,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 		return res.status(200).json(responses)
 	}
 
-	const response = await handleRpcMessage(body as JsonRpcRequest)
+	const response = await handleRpcMessage(body as JsonRpcRequest, ctx)
 	if (response === null) {
 		return res.status(202).end()
 	}
