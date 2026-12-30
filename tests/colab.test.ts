@@ -4,8 +4,8 @@ import {
 	COLAB_TOOLS,
 	handleColabTool,
 	resetColabTokenCache,
-} from '../lib/colab.js'
-import { makeFetchResponse } from './helpers.js'
+} from '../lib/colab'
+import { makeFetchResponse } from './helpers'
 
 const COLAB_SCOPE = 'https://www.googleapis.com/auth/colaboratory'
 

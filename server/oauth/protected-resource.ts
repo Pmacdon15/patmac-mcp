@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { getBaseUrl, setCorsHeaders } from '../../lib/oauth.js'
-import { withSentry } from '../../lib/sentry.js'
+import { getBaseUrl, setCorsHeaders } from '../../lib/oauth'
+import { withSentry } from '../../lib/sentry'
 
 function handler(req: VercelRequest, res: VercelResponse) {
 	setCorsHeaders(req, res, 'GET, OPTIONS')

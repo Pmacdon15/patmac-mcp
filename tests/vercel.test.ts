@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { handleVercelTool, VERCEL_TOOLS } from '../lib/vercel.js'
-import { makeFetchResponse } from './helpers.js'
+import { handleVercelTool, VERCEL_TOOLS } from '../lib/vercel'
+import { makeFetchResponse } from './helpers'
 
 describe('lib/vercel', () => {
 	const originalEnv = { ...process.env }

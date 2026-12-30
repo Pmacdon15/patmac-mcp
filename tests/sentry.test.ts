@@ -18,7 +18,7 @@ const sentryMock = vi.hoisted(() => {
 
 vi.mock('@sentry/node', () => sentryMock)
 
-type SentryModule = typeof import('../lib/sentry.js')
+type SentryModule = typeof import('../lib/sentry')
 
 async function loadSentry(
 	env: Record<string, string | undefined>,
@@ -28,7 +28,7 @@ async function loadSentry(
 		else process.env[k] = v
 	}
 	vi.resetModules()
-	return import('../lib/sentry.js')
+	return import('../lib/sentry')
 }
 
 function mockRes() {

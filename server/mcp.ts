@@ -1,27 +1,27 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { COLAB_TOOL_NAMES, COLAB_TOOLS, handleColabTool } from '../lib/colab.js'
+import { COLAB_TOOL_NAMES, COLAB_TOOLS, handleColabTool } from '../lib/colab'
 import {
 	GITHUB_REPO_TOOL_NAMES,
 	GITHUB_REPO_TOOLS,
 	handleGithubRepoTool,
-} from '../lib/github-repos.js'
+} from '../lib/github-repos'
 import {
 	constantTimeEqual,
 	getBaseUrl,
 	setCorsHeaders,
 	verifyToken,
-} from '../lib/oauth.js'
+} from '../lib/oauth'
 import {
 	handleSearchConsoleTool,
 	SEARCH_CONSOLE_TOOL_NAMES,
 	SEARCH_CONSOLE_TOOLS,
-} from '../lib/search-console.js'
-import { captureError, Sentry, withSentry } from '../lib/sentry.js'
+} from '../lib/search-console'
+import { captureError, Sentry, withSentry } from '../lib/sentry'
 import {
 	handleVercelTool,
 	VERCEL_TOOL_NAMES,
 	VERCEL_TOOLS,
-} from '../lib/vercel.js'
+} from '../lib/vercel'
 
 const GITHUB_GRAPHQL_URL = 'https://api.github.com/graphql'
 const MCP_PROTOCOL_VERSION = '2025-03-26'

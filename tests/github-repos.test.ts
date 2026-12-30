@@ -3,8 +3,8 @@ import {
 	GITHUB_REPO_TOOL_NAMES,
 	GITHUB_REPO_TOOLS,
 	handleGithubRepoTool,
-} from '../lib/github-repos.js'
-import { makeFetchResponse } from './helpers.js'
+} from '../lib/github-repos'
+import { makeFetchResponse } from './helpers'
 
 const TOKEN = 'ghp_test_token'
 

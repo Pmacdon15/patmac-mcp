@@ -6,8 +6,8 @@ import {
 	signToken,
 	verifyPkceS256,
 	verifyToken,
-} from '../../lib/oauth.js'
-import { withSentry } from '../../lib/sentry.js'
+} from '../../lib/oauth'
+import { withSentry } from '../../lib/sentry'
 
 const ACCESS_TOKEN_TTL_SECONDS = 86400 // 1 day
 const REFRESH_TOKEN_TTL_SECONDS = 31536000 // 1 year

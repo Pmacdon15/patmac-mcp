@@ -5,8 +5,8 @@ import {
 	resetSearchConsoleTokenCache,
 	SEARCH_CONSOLE_TOOL_NAMES,
 	SEARCH_CONSOLE_TOOLS,
-} from '../lib/search-console.js'
-import { makeFetchResponse } from './helpers.js'
+} from '../lib/search-console'
+import { makeFetchResponse } from './helpers'
 
 const SITE = 'sc-domain:patmac.ca'
 

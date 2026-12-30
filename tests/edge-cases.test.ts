@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import mcpHandler from '../api/mcp.js'
-import registerHandler from '../api/oauth/register.js'
-import { parseFlexibleBody, signToken, verifyToken } from '../lib/oauth.js'
-import { handleVercelTool } from '../lib/vercel.js'
-import { createMockReq, createMockRes, makeFetchResponse } from './helpers.js'
+import { parseFlexibleBody, signToken, verifyToken } from '../lib/oauth'
+import { handleVercelTool } from '../lib/vercel'
+import mcpHandler from '../server/mcp'
+import registerHandler from '../server/oauth/register'
+import { createMockReq, createMockRes, makeFetchResponse } from './helpers'
 
 describe('lib/oauth parseFlexibleBody', () => {
 	it('parses JSON and form-encoded Buffer bodies', async () => {

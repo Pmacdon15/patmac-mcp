@@ -14,7 +14,7 @@ import {
 	findSentryIssue,
 	parseSentryRef,
 	type SentryIssue,
-} from '../lib/sentry-api.js'
+} from '../lib/sentry-api'
 
 const out = process.argv[2]
 if (!out) {

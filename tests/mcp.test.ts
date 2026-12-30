@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import mcpHandler from '../api/mcp.js'
-import { signToken } from '../lib/oauth.js'
-import { createMockReq, createMockRes, makeFetchResponse } from './helpers.js'
+import { signToken } from '../lib/oauth'
+import mcpHandler from '../server/mcp'
+import { createMockReq, createMockRes, makeFetchResponse } from './helpers'
 
 const AUTH_SECRET = 'static-mcp-secret'
 const BASE_HEADERS = {

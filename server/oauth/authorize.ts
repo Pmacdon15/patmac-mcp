@@ -5,8 +5,8 @@ import {
 	parseFlexibleBody,
 	setCorsHeaders,
 	signToken,
-} from '../../lib/oauth.js'
-import { withSentry } from '../../lib/sentry.js'
+} from '../../lib/oauth'
+import { withSentry } from '../../lib/sentry'
 
 const AUTH_CODE_TTL_SECONDS = 600 // 10 minutes
 const DEFAULT_SCOPE = 'github:commit offline_access'
