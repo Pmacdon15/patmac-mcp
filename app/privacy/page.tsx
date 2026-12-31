@@ -28,7 +28,7 @@ const GOOGLE_POLICY_URL =
 
 function External({ href, children }: { href: string; children: ReactNode }) {
 	return (
-		<a className={textLink} href={href} rel="noopener">
+		<a className={`${textLink} wrap-break-word`} href={href} rel="noopener">
 			{children}
 		</a>
 	)

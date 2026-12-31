@@ -17,15 +17,23 @@ export function CopyUrl({ url }: { url: string }) {
 	}
 
 	return (
-		<div className="flex max-w-full items-stretch border-2 border-(--rule) bg-(--paper)">
+		<div className="flex w-full max-w-full min-w-0 items-stretch border-2 border-(--rule) bg-(--paper)">
 			<span className="font-label hidden shrink-0 items-center border-r-2 border-(--rule) bg-(--ink) px-3 text-(--paper) sm:flex">
 				MCP URL
 			</span>
-			<code className="font-code flex min-w-0 items-center truncate px-3 py-2.5 text-sm">
+			{/*
+			 * A block with inline-size containment: its width never depends on
+			 * the URL, so the row can't push its card wider than the screen,
+			 * and the URL ellipsizes instead.
+			 */}
+			<code
+				className="font-code block min-w-0 flex-1 self-center truncate px-3 py-2.5 text-sm [contain:inline-size]"
+				title={url}
+			>
 				{url}
 			</code>
 			<button
-				className="font-label ml-auto shrink-0 border-l-2 border-(--rule) bg-(--acid) px-4 text-(--on-acid) hover:bg-(--ink) hover:text-(--paper)"
+				className="font-label shrink-0 border-l-2 border-(--rule) bg-(--acid) px-4 text-(--on-acid) hover:bg-(--ink) hover:text-(--paper)"
 				onClick={copy}
 				type="button"
 			>

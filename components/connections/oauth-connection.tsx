@@ -129,15 +129,20 @@ export function OAuthConnection({ service }: { service: ServiceId }) {
 						<span className="font-label text-(--accent-text)">
 							Connected
 						</span>{' '}
-						as <strong>{accountName(verified)}</strong>
+						as{' '}
+						<strong className="wrap-anywhere">
+							{accountName(verified)}
+						</strong>
 					</>
 				) : verified ? (
 					<>
 						<span className="font-label text-(--ink-2)">
 							Needs permission
 						</span>{' '}
-						<strong>{accountName(verified)}</strong> is connected
-						but hasn't allowed {info.name} yet.
+						<strong className="wrap-anywhere">
+							{accountName(verified)}
+						</strong>{' '}
+						is connected but hasn't allowed {info.name} yet.
 					</>
 				) : (
 					<span className="font-label text-(--ink-3)">

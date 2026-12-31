@@ -78,7 +78,7 @@ export function PatchDiagram({ ids }: { ids: readonly ServiceId[] }) {
 	return (
 		<svg
 			aria-labelledby="patch-title patch-desc"
-			className="h-auto w-full"
+			className="h-auto w-full max-w-full"
 			role="img"
 			viewBox="0 0 500 420"
 		>

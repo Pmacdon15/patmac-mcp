@@ -14,11 +14,11 @@ export const LEGAL_EFFECTIVE_DATE = 'December 31, 2026'
 export function LegalBody({ sections }: { sections: LegalSection[] }) {
 	return (
 		<div
-			className={`${container} grid gap-10 py-12 md:grid-cols-12 md:py-16`}
+			className={`${container} grid grid-cols-1 gap-10 py-12 md:grid-cols-12 md:py-16`}
 		>
 			<nav
 				aria-label="On this page"
-				className="md:col-span-4 lg:col-span-3"
+				className="min-w-0 md:col-span-4 lg:col-span-3"
 			>
 				<div className="border-2 border-(--rule) md:sticky md:top-6">
 					<p className="font-label border-b-2 border-(--rule) bg-(--ink) px-4 py-3 text-(--paper)">
@@ -26,7 +26,7 @@ export function LegalBody({ sections }: { sections: LegalSection[] }) {
 					</p>
 					<ol className="px-4 py-3 text-sm">
 						{sections.map((s) => (
-							<li className="py-1" key={s.id}>
+							<li className="py-1 wrap-break-word" key={s.id}>
 								<a
 									className="underline-offset-4 hover:underline"
 									href={`#${s.id}`}
@@ -38,7 +38,7 @@ export function LegalBody({ sections }: { sections: LegalSection[] }) {
 					</ol>
 				</div>
 			</nav>
-			<article className="max-w-3xl md:col-span-8 lg:col-span-9">
+			<article className="max-w-3xl min-w-0 md:col-span-8 lg:col-span-9">
 				<p className="font-label text-(--ink-3)">
 					Effective {LEGAL_EFFECTIVE_DATE}
 				</p>
@@ -48,8 +48,10 @@ export function LegalBody({ sections }: { sections: LegalSection[] }) {
 						id={s.id}
 						key={s.id}
 					>
-						<h2 className="font-display text-3xl">{s.title}</h2>
-						<div className="mt-4 space-y-4 text-(--ink-2)">
+						<h2 className="font-display text-2xl text-balance wrap-break-word hyphens-auto sm:text-3xl">
+							{s.title}
+						</h2>
+						<div className="mt-4 space-y-4 wrap-break-word text-(--ink-2)">
 							{s.body}
 						</div>
 					</section>

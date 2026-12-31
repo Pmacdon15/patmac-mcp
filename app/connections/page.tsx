@@ -61,12 +61,17 @@ async function VercelStatus() {
 				<span className="font-label text-(--accent-text)">
 					Connected
 				</span>{' '}
-				as <strong>{vercel.label ?? 'your Vercel account'}</strong>
+				as{' '}
+				<strong className="wrap-anywhere">
+					{vercel.label ?? 'your Vercel account'}
+				</strong>
 				{vercel.teamId ? (
 					<>
 						{' '}
 						on team{' '}
-						<code className="font-code">{vercel.teamId}</code>
+						<code className="font-code break-all">
+							{vercel.teamId}
+						</code>
 					</>
 				) : null}
 			</p>
@@ -104,7 +109,10 @@ async function ClerkStatus() {
 				<span className="font-label text-(--accent-text)">
 					Connected
 				</span>{' '}
-				to <strong>{clerk.label ?? 'your Clerk workspace'}</strong>
+				to{' '}
+				<strong className="wrap-anywhere">
+					{clerk.label ?? 'your Clerk workspace'}
+				</strong>
 			</p>
 			{clerk.updatedAt ? (
 				<p className="font-label text-(--ink-3)">
@@ -132,9 +140,9 @@ function ServiceRow({ id }: { id: ServiceId }) {
 	const service = SERVICES[id]
 	const details = SERVICE_DETAILS[id]
 	return (
-		<li className="grid gap-6 border-b-2 border-(--rule) py-8 md:grid-cols-12">
-			<div className="md:col-span-5">
-				<div className="flex items-center gap-3">
+		<li className="grid grid-cols-1 gap-6 border-b-2 border-(--rule) py-8 md:grid-cols-12">
+			<div className="min-w-0 md:col-span-5">
+				<div className="flex flex-wrap items-center gap-3">
 					<Jack className="size-7" color={details.cable} />
 					<span className="font-label text-(--ink-3)">
 						Jack {details.jack}
@@ -143,7 +151,7 @@ function ServiceRow({ id }: { id: ServiceId }) {
 						<PlanBadge feature={service.feature} />
 					) : null}
 				</div>
-				<h2 className="font-display mt-4 text-3xl sm:text-4xl">
+				<h2 className="font-display mt-4 text-3xl text-balance wrap-break-word hyphens-auto sm:text-4xl">
 					{service.name}
 				</h2>
 				<p className="mt-2 text-(--ink-2)">{service.summary}</p>
@@ -156,7 +164,7 @@ function ServiceRow({ id }: { id: ServiceId }) {
 					</p>
 				) : null}
 			</div>
-			<div className="md:col-span-7 md:border-l-2 md:border-(--rule-soft) md:pl-8">
+			<div className="min-w-0 md:col-span-7 md:border-l-2 md:border-(--rule-soft) md:pl-8">
 				{!clerkEnabled ? (
 					<p className="text-sm text-(--ink-3)">
 						Connecting opens with sign-in.
@@ -228,14 +236,14 @@ export default function ConnectionsPage() {
 					<ClerkSwitch on=" The Clerk tools also use your saved Vercel token, to put keys and DNS records in your Vercel projects." />
 				</p>
 
-				<div className="mt-12 grid gap-6 border-2 border-(--rule) bg-(--paper-2) p-6 md:grid-cols-12">
-					<div className="md:col-span-4">
+				<div className="mt-12 grid grid-cols-1 gap-6 border-2 border-(--rule) bg-(--paper-2) p-4 sm:p-6 md:grid-cols-12">
+					<div className="min-w-0 md:col-span-4">
 						<p className="font-label text-(--ink-3)">Last step</p>
-						<h2 className="font-display mt-2 text-3xl">
+						<h2 className="font-display mt-2 text-2xl text-balance wrap-break-word hyphens-auto sm:text-3xl">
 							Add the URL to your AI app
 						</h2>
 					</div>
-					<div className="space-y-3 md:col-span-8">
+					<div className="min-w-0 space-y-3 md:col-span-8">
 						<CopyUrl url={MCP_URL} />
 						<p className="text-sm text-(--ink-2)">
 							Add it as a custom connector, then approve it on the

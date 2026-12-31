@@ -31,20 +31,20 @@ export default function AccountPage() {
 				</p>
 			</PageIntro>
 			<section className={`${container} py-10`}>
-				<div className="grid gap-6 border-2 border-(--rule) bg-(--paper-2) p-6 md:grid-cols-12">
-					<div className="space-y-3 md:col-span-7">
+				<div className="grid grid-cols-1 gap-6 border-2 border-(--rule) bg-(--paper-2) p-4 sm:p-6 md:grid-cols-12">
+					<div className="min-w-0 space-y-3 md:col-span-7">
 						<p className="font-label text-(--ink-3)">
 							Your MCP URL
 						</p>
 						<CopyUrl url={MCP_URL} />
 					</div>
-					<div className="flex items-end md:col-span-5 md:justify-end">
+					<div className="flex min-w-0 items-end md:col-span-5 md:justify-end">
 						<Link className={buttonPrimary} href={CONNECTIONS_PATH}>
 							Manage connections <span aria-hidden="true">→</span>
 						</Link>
 					</div>
 				</div>
-				<div className="mt-10 flex justify-center">
+				<div className="mt-10 flex min-w-0 justify-center">
 					{clerkEnabled ? (
 						<Suspense fallback={<ClerkCardSkeleton wide />}>
 							<UserProfile path="/account" />

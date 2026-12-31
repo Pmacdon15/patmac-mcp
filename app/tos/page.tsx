@@ -26,7 +26,7 @@ const ISSUES_URL = `${REPO_URL}/issues`
 
 function External({ href, children }: { href: string; children: ReactNode }) {
 	return (
-		<a className={textLink} href={href} rel="noopener">
+		<a className={`${textLink} wrap-break-word`} href={href} rel="noopener">
 			{children}
 		</a>
 	)

@@ -7,7 +7,7 @@ const link = 'underline-offset-4 hover:text-(--ink) hover:underline'
 export function SiteFooter() {
 	return (
 		<footer className="border-t-2 border-(--rule) bg-(--paper-2)">
-			<div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 sm:px-6 md:grid-cols-12">
+			<div className="mx-auto grid max-w-7xl grid-cols-1 gap-8 px-4 py-10 sm:px-6 md:grid-cols-12">
 				<div className="md:col-span-5">
 					<Wordmark />
 					<p className="mt-4 max-w-sm text-sm text-(--ink-2)">
@@ -36,7 +36,7 @@ export function SiteFooter() {
 						Source on GitHub
 					</a>
 				</nav>
-				<div className="md:col-span-4">
+				<div className="min-w-0 md:col-span-4">
 					<p className="font-label text-(--ink-3)">MCP URL</p>
 					<p className="font-code mt-2 text-sm break-all">
 						{MCP_URL}

@@ -172,19 +172,21 @@ function ServiceCard({ id }: { id: ServiceId }) {
 	const service = SERVICES[id]
 	const details = SERVICE_DETAILS[id]
 	return (
-		<article className="flex flex-col border-r-2 border-b-2 border-(--rule) p-6">
-			<div className="flex items-center justify-between gap-3">
+		<article className="flex min-w-0 flex-col border-r-2 border-b-2 border-(--rule) p-5 sm:p-6">
+			<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
 				<span className="flex items-center gap-2">
 					<Jack color={details.cable} />
 					<span className="font-label text-(--ink-3)">
 						Jack {details.jack}
 					</span>
 				</span>
-				<span className="font-label border border-(--rule-soft) px-1.5 py-0.5 text-(--ink-3)">
+				<span className="font-label max-w-full border border-(--rule-soft) px-1.5 py-0.5 wrap-anywhere text-(--ink-3)">
 					feature: {service.feature}
 				</span>
 			</div>
-			<h3 className="font-display mt-5 text-3xl">{service.name}</h3>
+			<h3 className="font-display mt-5 text-3xl wrap-break-word">
+				{service.name}
+			</h3>
 			<p className="mt-2 text-(--ink-2)">{service.summary}</p>
 			<ul className="mt-5 flex-1 space-y-3">
 				{details.tools.map((tool) => (
@@ -205,7 +207,9 @@ function ServiceCard({ id }: { id: ServiceId }) {
 					className="mt-1 inline-block h-0.5 w-6 shrink-0"
 					style={{ background: details.cable }}
 				/>
-				{details.connectVia}
+				<span className="min-w-0 wrap-break-word">
+					{details.connectVia}
+				</span>
 			</p>
 		</article>
 	)
@@ -230,11 +234,13 @@ function SectionHead({
 	children?: React.ReactNode
 }) {
 	return (
-		<div className="md:col-span-4 lg:col-span-3">
+		<div className="min-w-0 md:col-span-4 lg:col-span-3">
 			<p className="font-display text-7xl text-(--accent-text) sm:text-8xl">
 				{n}
 			</p>
-			<h2 className="font-display mt-3 text-3xl sm:text-4xl">{title}</h2>
+			<h2 className="font-display mt-3 text-3xl text-balance wrap-break-word sm:text-4xl">
+				{title}
+			</h2>
 			{children ? (
 				<div className="mt-4 text-(--ink-2)">{children}</div>
 			) : null}
@@ -247,16 +253,16 @@ export default function HomePage() {
 		<>
 			<section className="border-b-2 border-(--rule)">
 				<div
-					className={`${container} grid gap-10 py-12 md:py-20 lg:grid-cols-12`}
+					className={`${container} grid grid-cols-1 gap-10 py-12 md:py-20 lg:grid-cols-12`}
 				>
-					<div className="lg:col-span-7">
+					<div className="min-w-0 lg:col-span-7">
 						<p className="font-label flex flex-wrap items-center gap-2 text-(--ink-2)">
 							<span className="bg-(--ink) px-2 py-1 text-(--paper)">
 								Remote MCP server
 							</span>
 							<span>mcp.patmac.ca</span>
 						</p>
-						<h1 className="font-display mt-6 text-[clamp(2.75rem,6.5vw,6rem)] text-balance">
+						<h1 className="font-display mt-6 text-[clamp(2.75rem,6.5vw,6rem)] text-balance wrap-break-word">
 							Patch your AI app into your own accounts.
 						</h1>
 						<p className="mt-8 max-w-xl text-lg text-(--ink-2) sm:text-xl">
@@ -280,7 +286,7 @@ export default function HomePage() {
 							<CopyUrl url={MCP_URL} />
 						</div>
 					</div>
-					<figure className="perfboard relative border-2 border-(--rule) p-4 sm:p-6 lg:col-span-5 lg:self-center">
+					<figure className="perfboard relative min-w-0 border-2 border-(--rule) p-4 sm:p-6 lg:col-span-5 lg:self-center">
 						<span className="font-label absolute -top-3 left-4 bg-(--paper) px-2 text-(--ink-3)">
 							Fig. 1: Signal path
 						</span>
@@ -294,9 +300,9 @@ export default function HomePage() {
 
 			<div
 				aria-hidden="true"
-				className="overflow-hidden border-b-2 border-(--rule) bg-(--ink) py-3 text-(--paper)"
+				className="w-full max-w-full overflow-hidden border-b-2 border-(--rule) bg-(--ink) py-3 text-(--paper)"
 			>
-				<p className="font-code flex gap-8 text-xs whitespace-nowrap">
+				<p className="font-code flex w-max gap-8 text-xs whitespace-nowrap">
 					{tape.map(({ name, clerk }) =>
 						clerk ? (
 							<ClerkSwitch
@@ -312,7 +318,7 @@ export default function HomePage() {
 
 			<section className="border-b-2 border-(--rule)" id="services">
 				<div
-					className={`${container} grid gap-10 py-16 md:grid-cols-12 md:py-24`}
+					className={`${container} grid grid-cols-1 gap-10 py-16 md:grid-cols-12 md:py-24`}
 				>
 					<SectionHead n="01" title="The patch panel">
 						<p>
@@ -320,7 +326,7 @@ export default function HomePage() {
 							your plan. Today the one plan includes them all.
 						</p>
 					</SectionHead>
-					<div className="grid border-t-2 border-l-2 border-(--rule) sm:grid-cols-2 md:col-span-8 lg:col-span-9">
+					<div className="grid min-w-0 grid-cols-1 border-t-2 border-l-2 border-(--rule) sm:grid-cols-2 md:col-span-8 lg:col-span-9">
 						{BASE_SERVICE_IDS.map((id) => (
 							<ServiceCard id={id} key={id} />
 						))}
@@ -334,21 +340,21 @@ export default function HomePage() {
 				id="how-it-works"
 			>
 				<div
-					className={`${container} grid gap-10 py-16 md:grid-cols-12 md:py-24`}
+					className={`${container} grid grid-cols-1 gap-10 py-16 md:grid-cols-12 md:py-24`}
 				>
 					<SectionHead n="02" title="How it works">
 						<p>Three steps, about five minutes.</p>
 					</SectionHead>
-					<ol className="grid gap-0 md:col-span-8 lg:col-span-9 lg:grid-cols-3">
+					<ol className="grid min-w-0 grid-cols-1 gap-0 md:col-span-8 lg:col-span-9 lg:grid-cols-3">
 						{steps.map((step, i) => (
 							<li
-								className="relative border-2 border-(--rule) bg-(--paper) p-6 max-lg:-mt-0.5 max-lg:first:mt-0 lg:-ml-0.5 lg:first:ml-0"
+								className="relative min-w-0 border-2 border-(--rule) bg-(--paper) p-5 max-lg:-mt-0.5 max-lg:first:mt-0 sm:p-6 lg:-ml-0.5 lg:first:ml-0"
 								key={step.n}
 							>
 								<p className="font-label text-(--ink-3)">
 									Step {step.n}
 								</p>
-								<h3 className="font-display mt-4 text-2xl">
+								<h3 className="font-display mt-4 text-2xl wrap-break-word">
 									{step.title}
 								</h3>
 								<p className="mt-3 text-(--ink-2)">
@@ -385,23 +391,23 @@ export default function HomePage() {
 				id="security"
 			>
 				<div
-					className={`${container} grid gap-10 py-16 md:grid-cols-12 md:py-24`}
+					className={`${container} grid grid-cols-1 gap-10 py-16 md:grid-cols-12 md:py-24`}
 				>
-					<div className="md:col-span-4 lg:col-span-3">
+					<div className="min-w-0 md:col-span-4 lg:col-span-3">
 						<p className="font-display text-7xl text-(--acid) sm:text-8xl">
 							03
 						</p>
-						<h2 className="font-display mt-3 text-3xl sm:text-4xl">
+						<h2 className="font-display mt-3 text-3xl text-balance wrap-break-word sm:text-4xl">
 							Your keys stay yours
 						</h2>
 						<p className="mt-4 opacity-80">
 							The security model, in plain words.
 						</p>
 					</div>
-					<dl className="grid gap-x-10 gap-y-8 sm:grid-cols-2 md:col-span-8 lg:col-span-9">
+					<dl className="grid min-w-0 grid-cols-1 gap-x-10 gap-y-8 sm:grid-cols-2 md:col-span-8 lg:col-span-9">
 						{security.map((item) => (
 							<div
-								className="border-t-2 border-[#f2eee3]/30 pt-4"
+								className="min-w-0 border-t-2 border-[#f2eee3]/30 pt-4"
 								key={item.title}
 							>
 								<dt className="font-wide flex items-center gap-3 text-lg font-bold">
@@ -409,9 +415,11 @@ export default function HomePage() {
 										aria-hidden="true"
 										className="inline-block size-3 shrink-0 bg-(--acid)"
 									/>
-									{item.title}
+									<span className="min-w-0 wrap-break-word">
+										{item.title}
+									</span>
 								</dt>
-								<dd className="mt-2 opacity-80">
+								<dd className="mt-2 wrap-break-word opacity-80">
 									{item.body}{' '}
 									{item.title === 'Open source' ? (
 										<a
@@ -441,17 +449,19 @@ export default function HomePage() {
 
 			<section className="border-b-2 border-(--rule)" id="faq">
 				<div
-					className={`${container} grid gap-10 py-16 md:grid-cols-12 md:py-24`}
+					className={`${container} grid grid-cols-1 gap-10 py-16 md:grid-cols-12 md:py-24`}
 				>
 					<SectionHead n="04" title="Questions" />
-					<div className="border-t-2 border-(--rule) md:col-span-8 lg:col-span-9">
+					<div className="min-w-0 border-t-2 border-(--rule) md:col-span-8 lg:col-span-9">
 						{faqs.map((faq) => (
 							<details
 								className="group border-b-2 border-(--rule)"
 								key={faq.q}
 							>
 								<summary className="font-wide flex cursor-pointer list-none items-center justify-between gap-4 py-5 text-lg font-bold [&::-webkit-details-marker]:hidden">
-									{faq.q}
+									<span className="min-w-0 wrap-break-word">
+										{faq.q}
+									</span>
 									<span
 										aria-hidden="true"
 										className="font-code flex size-8 shrink-0 items-center justify-center border-2 border-(--rule) transition-transform group-open:rotate-45 group-open:bg-(--acid) group-open:text-(--on-acid)"
@@ -459,7 +469,7 @@ export default function HomePage() {
 										+
 									</span>
 								</summary>
-								<p className="max-w-2xl pb-6 text-(--ink-2)">
+								<p className="max-w-2xl pb-6 wrap-break-word text-(--ink-2)">
 									{faq.a}
 								</p>
 							</details>
@@ -472,14 +482,14 @@ export default function HomePage() {
 				<div
 					className={`${container} flex flex-col items-start justify-between gap-8 py-16 md:flex-row md:items-end md:py-20`}
 				>
-					<div>
+					<div className="max-w-full min-w-0">
 						<p className="font-label">Ready when you are</p>
-						<p className="font-display mt-4 text-[clamp(3rem,10vw,8rem)]">
+						<p className="font-display mt-4 text-[clamp(3rem,10vw,8rem)] wrap-break-word">
 							Plug in.
 						</p>
 					</div>
 					<Link
-						className="font-label inline-flex items-center gap-2 border-2 border-(--on-acid) bg-(--on-acid) px-6 py-4 text-(--acid) shadow-[4px_4px_0_var(--paper)] hover:bg-transparent hover:text-(--on-acid)"
+						className="font-label inline-flex max-w-full items-center gap-2 border-2 border-(--on-acid) bg-(--on-acid) px-6 py-4 text-(--acid) shadow-[4px_4px_0_var(--paper)] hover:bg-transparent hover:text-(--on-acid)"
 						href="/pricing"
 					>
 						See the plan <span aria-hidden="true">→</span>

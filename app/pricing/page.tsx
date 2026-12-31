@@ -22,9 +22,11 @@ function IncludedService({ id }: { id: ServiceId }) {
 	return (
 		<li className="flex gap-3 border-b border-(--rule-soft) px-4 py-4 last-of-type:border-b-0">
 			<Jack className="mt-0.5 size-5" color={SERVICE_DETAILS[id].cable} />
-			<div>
-				<p className="font-wide font-bold">{SERVICES[id].name}</p>
-				<p className="mt-1 text-sm text-(--ink-2)">
+			<div className="min-w-0">
+				<p className="font-wide font-bold wrap-break-word">
+					{SERVICES[id].name}
+				</p>
+				<p className="mt-1 text-sm wrap-break-word text-(--ink-2)">
 					{SERVICES[id].summary}
 				</p>
 			</div>
@@ -44,9 +46,9 @@ export default function PricingPage() {
 			</PageIntro>
 
 			<section
-				className={`${container} grid gap-10 py-12 lg:grid-cols-12 lg:py-16`}
+				className={`${container} grid grid-cols-1 gap-10 py-12 lg:grid-cols-12 lg:py-16`}
 			>
-				<div className="lg:col-span-8">
+				<div className="min-w-0 lg:col-span-8">
 					{clerkEnabled ? (
 						<PricingTable newSubscriptionRedirectUrl="/connections" />
 					) : (
@@ -54,7 +56,7 @@ export default function PricingPage() {
 					)}
 				</div>
 
-				<aside className="lg:col-span-4">
+				<aside className="min-w-0 lg:col-span-4">
 					<div className="border-2 border-(--rule)">
 						<h2 className="font-label border-b-2 border-(--rule) bg-(--ink) px-4 py-3 text-(--paper)">
 							What's included
@@ -66,7 +68,7 @@ export default function PricingPage() {
 							<ClerkSwitch on={<IncludedService id="clerk" />} />
 						</ul>
 					</div>
-					<p className="mt-4 text-sm text-(--ink-2)">
+					<p className="mt-4 text-sm wrap-break-word text-(--ink-2)">
 						Tools act only through accounts you connect yourself.{' '}
 						<Link className={textLink} href={CONNECTIONS_PATH}>
 							How connecting works

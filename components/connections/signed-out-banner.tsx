@@ -13,7 +13,7 @@ import { buttonPrimary } from '../ui'
 export function SignedOutBanner() {
 	return (
 		<Show when="signed-out">
-			<div className="perfboard mb-8 flex flex-col items-start gap-4 border-2 border-(--rule) p-6 sm:flex-row sm:items-center sm:justify-between">
+			<div className="perfboard mb-8 flex flex-col items-start gap-4 border-2 border-(--rule) p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
 				<p className="font-wide text-lg font-bold">
 					Sign in to connect your accounts.
 				</p>
