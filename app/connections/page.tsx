@@ -2,6 +2,8 @@ import { auth } from '@clerk/nextjs/server'
 import type { Metadata } from 'next'
 import { Suspense } from 'react'
 import { ClerkFallback } from '@/components/clerk-fallback'
+import { ClerkDisconnect } from '@/components/connections/clerk-disconnect'
+import { ClerkKeyForm } from '@/components/connections/clerk-key-form'
 import { FeatureGate } from '@/components/connections/feature-gate'
 import { OAuthConnection } from '@/components/connections/oauth-connection'
 import { PlanBadge } from '@/components/connections/plan-badge'
@@ -15,14 +17,22 @@ import { SERVICE_DETAILS } from '@/components/service-details'
 import { MCP_URL } from '@/components/site-config'
 import { container } from '@/components/ui'
 import { clerkEnabled } from '@/lib/clerk-config'
-import { getVercelConnection } from '@/lib/connections'
+import {
+	getClerkPlatformConnection,
+	getVercelConnection,
+} from '@/lib/connections'
 import { SERVICE_IDS, SERVICES, type ServiceId } from '@/lib/services'
-import { deleteVercelTokenAction, saveVercelTokenAction } from './actions'
+import {
+	deleteClerkKeyAction,
+	deleteVercelTokenAction,
+	saveClerkKeyAction,
+	saveVercelTokenAction,
+} from './actions'
 
 export const metadata: Metadata = {
 	title: 'Connections',
 	description:
-		'Connect your own GitHub, Google and Vercel accounts to Patmac MCP, with only the access each service needs.',
+		'Connect your own GitHub, Google, Vercel and Clerk accounts to Patmac MCP, with only the access each service needs.',
 	robots: { index: false },
 }
 
@@ -69,6 +79,39 @@ async function VercelStatus() {
 			<VercelDisconnect action={deleteVercelTokenAction} />
 			<p className="text-sm text-(--ink-3)">
 				Saving a new token below replaces this one.
+			</p>
+		</div>
+	)
+}
+
+/** The stored Clerk Platform API key's status: another per-user hole. */
+async function ClerkStatus() {
+	const { userId } = await auth()
+	if (!userId) return null
+	const clerk = await getClerkPlatformConnection(userId)
+	if (!clerk.connected) {
+		return (
+			<p className="text-sm">
+				<span className="font-label text-(--ink-3)">Not connected</span>
+			</p>
+		)
+	}
+	return (
+		<div className="space-y-3">
+			<p className="text-sm">
+				<span className="font-label text-(--accent-text)">
+					Connected
+				</span>{' '}
+				to <strong>{clerk.label ?? 'your Clerk workspace'}</strong>
+			</p>
+			{clerk.updatedAt ? (
+				<p className="font-label text-(--ink-3)">
+					Saved {dateFormat.format(new Date(clerk.updatedAt))}
+				</p>
+			) : null}
+			<ClerkDisconnect action={deleteClerkKeyAction} />
+			<p className="text-sm text-(--ink-3)">
+				Saving a new key below replaces this one.
 			</p>
 		</div>
 	)
@@ -128,6 +171,18 @@ function ServiceRow({ id }: { id: ServiceId }) {
 							<VercelTokenForm action={saveVercelTokenAction} />
 						</FeatureGate>
 					</div>
+				) : id === 'clerk' ? (
+					<div className="space-y-6">
+						<Suspense fallback={<StatusSkeleton />}>
+							<ClerkStatus />
+						</Suspense>
+						<FeatureGate
+							feature={service.feature}
+							name={service.name}
+						>
+							<ClerkKeyForm action={saveClerkKeyAction} />
+						</FeatureGate>
+					</div>
 				) : (
 					<OAuthConnection service={id} />
 				)}
@@ -143,7 +198,8 @@ export default function ConnectionsPage() {
 				<p>
 					Each service's tools use an account you connect here, and
 					only yours. GitHub and Google connect with their own
-					sign-in; Vercel takes a token you create.
+					sign-in; Vercel takes a token you create, and Clerk a
+					Platform API key.
 				</p>
 			</PageIntro>
 
@@ -165,7 +221,9 @@ export default function ConnectionsPage() {
 				<p className="mt-6 max-w-2xl text-sm text-(--ink-2)">
 					Search Console and Colab share your Google account:
 					connecting one keeps the other's access, and disconnecting
-					Google stops both.
+					Google stops both. The Clerk tools also use your saved
+					Vercel token, to put keys and DNS records in your Vercel
+					projects.
 				</p>
 
 				<div className="mt-12 grid gap-6 border-2 border-(--rule) bg-(--paper-2) p-6 md:grid-cols-12">

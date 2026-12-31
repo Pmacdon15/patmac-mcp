@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
 	getVercelConnection: vi.fn(),
 	saveVercelToken: vi.fn(),
 	deleteVercelToken: vi.fn(),
+	getClerkPlatformConnection: vi.fn(),
+	saveClerkPlatformKey: vi.fn(),
+	deleteClerkPlatformKey: vi.fn(),
 }))
 
 vi.mock('../lib/subscriber', () => ({
@@ -22,19 +25,34 @@ vi.mock('../lib/vercel-tokens', () => ({
 	deleteVercelToken: mocks.deleteVercelToken,
 }))
 
+vi.mock('../lib/clerk-platform-keys', () => ({
+	getClerkPlatformConnection: mocks.getClerkPlatformConnection,
+	saveClerkPlatformKey: mocks.saveClerkPlatformKey,
+	deleteClerkPlatformKey: mocks.deleteClerkPlatformKey,
+}))
+
 import {
+	deleteClerkPlatformKey,
 	deleteVercelToken,
 	getConnectionsOverview,
+	saveClerkPlatformKey,
 	saveVercelToken,
 } from '../lib/connections'
 import { COLAB_SCOPE, SEARCH_CONSOLE_SCOPE } from '../lib/services'
 
-const ALL = { github: true, vercel: true, search_console: true, colab: true }
+const ALL = {
+	github: true,
+	vercel: true,
+	search_console: true,
+	colab: true,
+	clerk: true,
+}
 const NONE = {
 	github: false,
 	vercel: false,
 	search_console: false,
 	colab: false,
+	clerk: false,
 }
 const DISCONNECTED = {
 	connected: false,
@@ -43,6 +61,7 @@ const DISCONNECTED = {
 	updatedAt: null,
 	expiresAt: null,
 }
+const CLERK_DISCONNECTED = { connected: false, label: null, updatedAt: null }
 
 describe('lib/connections', () => {
 	beforeEach(() => {
@@ -51,6 +70,9 @@ describe('lib/connections', () => {
 		})
 		mocks.getSubscriberFeatures.mockResolvedValue({ ...ALL })
 		mocks.getVercelConnection.mockResolvedValue({ ...DISCONNECTED })
+		mocks.getClerkPlatformConnection.mockResolvedValue({
+			...CLERK_DISCONNECTED,
+		})
 		mocks.getUser.mockResolvedValue({ externalAccounts: [] })
 	})
 
@@ -61,6 +83,11 @@ describe('lib/connections', () => {
 	it('re-exports the Vercel token actions', () => {
 		expect(saveVercelToken).toBe(mocks.saveVercelToken)
 		expect(deleteVercelToken).toBe(mocks.deleteVercelToken)
+	})
+
+	it('re-exports the Clerk Platform API key actions', () => {
+		expect(saveClerkPlatformKey).toBe(mocks.saveClerkPlatformKey)
+		expect(deleteClerkPlatformKey).toBe(mocks.deleteClerkPlatformKey)
 	})
 
 	it('shows every service connected with the right accounts and scopes', async () => {
@@ -86,6 +113,11 @@ describe('lib/connections', () => {
 			updatedAt: '2026-12-30T00:00:00.000Z',
 			expiresAt: null,
 		})
+		mocks.getClerkPlatformConnection.mockResolvedValue({
+			connected: true,
+			label: 'Workspace org_123',
+			updatedAt: '2026-12-31T00:00:00.000Z',
+		})
 		expect(await getConnectionsOverview('user_1')).toEqual({
 			github: { unlocked: true, connected: true, detail: '@pmac' },
 			vercel: {
@@ -103,8 +135,14 @@ describe('lib/connections', () => {
 				connected: true,
 				detail: 'pat@example.com',
 			},
+			clerk: {
+				unlocked: true,
+				connected: true,
+				detail: 'Workspace org_123',
+			},
 		})
 		expect(mocks.getUser).toHaveBeenCalledWith('user_1')
+		expect(mocks.getClerkPlatformConnection).toHaveBeenCalledWith('user_1')
 		expect(mocks.getSubscriberFeatures).toHaveBeenCalledWith('user_1')
 	})
 
@@ -153,6 +191,20 @@ describe('lib/connections', () => {
 		})
 	})
 
+	it('labels a Clerk key without a workspace and shows it locked by plan', async () => {
+		mocks.getSubscriberFeatures.mockResolvedValue({ ...NONE })
+		mocks.getClerkPlatformConnection.mockResolvedValue({
+			connected: true,
+			label: null,
+			updatedAt: null,
+		})
+		expect((await getConnectionsOverview('user_1')).clerk).toEqual({
+			unlocked: false,
+			connected: true,
+			detail: 'Clerk Platform API key',
+		})
+	})
+
 	it('shows locked services and nothing connected', async () => {
 		mocks.getSubscriberFeatures.mockResolvedValue({
 			...NONE,
@@ -164,6 +216,7 @@ describe('lib/connections', () => {
 			vercel: { unlocked: true, connected: false, detail: null },
 			search_console: { unlocked: false, connected: false, detail: null },
 			colab: { unlocked: false, connected: false, detail: null },
+			clerk: { unlocked: false, connected: false, detail: null },
 		})
 	})
 
@@ -171,6 +224,7 @@ describe('lib/connections', () => {
 		const overview = await getConnectionsOverview('user_1', {
 			...NONE,
 			colab: true,
+			clerk: false,
 		})
 		expect(overview.colab.unlocked).toBe(true)
 		expect(overview.github.unlocked).toBe(false)

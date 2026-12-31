@@ -1,5 +1,12 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
+import { getClerkPlatformKeyForUser } from '../lib/clerk-platform-keys'
+import { CLERK_TOOLS, handleClerkTool } from '../lib/clerk-tools'
 import { COLAB_TOOLS, ColabRateLimitError, handleColabTool } from '../lib/colab'
+import {
+	ENV_DIFF_TOOL_NAMES,
+	ENV_DIFF_TOOLS,
+	handleEnvDiffTool,
+} from '../lib/env-diff'
 import {
 	GITHUB_REPO_TOOL_NAMES,
 	GITHUB_REPO_TOOLS,
@@ -26,6 +33,11 @@ import {
 	getSubscriberOauthToken,
 } from '../lib/subscriber'
 import { handleVercelTool, VERCEL_TOOLS } from '../lib/vercel'
+import {
+	handleSecretTool,
+	SECRET_TOOL_NAMES,
+	SECRET_TOOLS,
+} from '../lib/vercel-secrets'
 import { getVercelTokenForUser } from '../lib/vercel-tokens'
 
 const GITHUB_GRAPHQL_URL = 'https://api.github.com/graphql'
@@ -202,6 +214,9 @@ type Tool =
 	| (typeof VERCEL_TOOLS)[number]
 	| (typeof SEARCH_CONSOLE_TOOLS)[number]
 	| (typeof COLAB_TOOLS)[number]
+	| (typeof CLERK_TOOLS)[number]
+	| (typeof ENV_DIFF_TOOLS)[number]
+	| (typeof SECRET_TOOLS)[number]
 
 /**
  * Every tool belongs to one service. A user sees and can call a service's
@@ -212,9 +227,10 @@ type Tool =
  */
 const SERVICE_TOOLS: Record<ServiceId, readonly Tool[]> = {
 	github: [...GITHUB_TOOLS, ...GITHUB_REPO_TOOLS],
-	vercel: VERCEL_TOOLS,
+	vercel: [...VERCEL_TOOLS, ...ENV_DIFF_TOOLS, ...SECRET_TOOLS],
 	search_console: SEARCH_CONSOLE_TOOLS,
 	colab: COLAB_TOOLS,
+	clerk: CLERK_TOOLS,
 }
 
 const TOOL_SERVICE: ReadonlyMap<string, ServiceId> = new Map(
@@ -767,6 +783,36 @@ async function callTool(
 			return jsonRpcResult(id, toolTextResult(result))
 		}
 
+		if (service === 'clerk') {
+			// The Clerk tools write into Vercel, so they also need Vercel in
+			// the plan; the token itself is checked by the tools that use it.
+			if (!features.vercel) {
+				return jsonRpcResult(
+					id,
+					toolTextResult(
+						`${toolName} also writes to Vercel, and your Patmac MCP plan doesn't include Vercel. Add it at ${baseUrl}/pricing, then try again.`,
+						true,
+					),
+				)
+			}
+			const platformKey = await getClerkPlatformKeyForUser(userId)
+			if (!platformKey) {
+				return jsonRpcResult(
+					id,
+					toolTextResult(
+						`Save a Clerk Platform API key on ${connectionsUrl} first.`,
+						true,
+					),
+				)
+			}
+			const vercel = await getVercelTokenForUser(userId)
+			const result = await handleClerkTool(toolName, args, {
+				platformKey,
+				vercel,
+			})
+			return jsonRpcResult(id, toolTextResult(result))
+		}
+
 		if (service === 'vercel') {
 			const credentials = await getVercelTokenForUser(userId)
 			if (!credentials) {
@@ -774,6 +820,42 @@ async function callTool(
 					id,
 					toolTextResult(connectFirst(service, baseUrl), true),
 				)
+			}
+			if (SECRET_TOOL_NAMES.has(toolName)) {
+				const result = await handleSecretTool(
+					toolName,
+					args,
+					credentials,
+				)
+				return jsonRpcResult(id, toolTextResult(result))
+			}
+			if (ENV_DIFF_TOOL_NAMES.has(toolName)) {
+				// The diff reads the repo too, with the user's GitHub account.
+				if (!features.github) {
+					return jsonRpcResult(
+						id,
+						toolTextResult(
+							`${toolName} reads your repository through GitHub, and your Patmac MCP plan doesn't include GitHub. Add it at ${baseUrl}/pricing, then try again.`,
+							true,
+						),
+					)
+				}
+				const githubToken = await getSubscriberOauthToken(
+					userId,
+					'github',
+					GITHUB_SCOPES,
+				)
+				if (!githubToken) {
+					return jsonRpcResult(
+						id,
+						toolTextResult(connectFirst('github', baseUrl), true),
+					)
+				}
+				const result = await handleEnvDiffTool(toolName, args, {
+					vercel: credentials,
+					githubToken,
+				})
+				return jsonRpcResult(id, toolTextResult(result))
 			}
 			const result = await handleVercelTool(toolName, args, credentials)
 			return jsonRpcResult(id, toolTextResult(result))

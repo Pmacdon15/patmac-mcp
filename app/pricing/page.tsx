@@ -13,7 +13,7 @@ import { SERVICE_IDS, SERVICES } from '@/lib/services'
 export const metadata: Metadata = {
 	title: 'Pricing',
 	description:
-		'One Patmac MCP plan with every service: GitHub, Vercel, Google Search Console and Google Colab tools for your AI app.',
+		'One Patmac MCP plan with every service: GitHub, Vercel, Google Search Console, Google Colab and Clerk tools for your AI app.',
 }
 
 export default function PricingPage() {
@@ -21,7 +21,7 @@ export default function PricingPage() {
 		<>
 			<PageIntro kicker="Pricing" title="One plan. Every jack.">
 				<p>
-					The plan unlocks all four services. After you subscribe,
+					The plan unlocks all five services. After you subscribe,
 					connect your accounts on the Connections page. Cancel any
 					time from the Billing tab on your account page.
 				</p>

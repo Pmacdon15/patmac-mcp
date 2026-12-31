@@ -330,7 +330,29 @@ async function callColabMcp(
 			`No Google account connected. Connect Google (allowing ${COLAB_SCOPE}) on the Connections page, then try again.`,
 		)
 	}
-	const response = await fetch(COLAB_MCP_URL, {
+	let response: Response
+	try {
+		response = await fetchColab(upstreamTool, args, token)
+	} catch (error) {
+		// Slow upstream calls (typically long colab_execute_code cells) hit our
+		// timeout. Still thrown (and reported), but with an actionable message.
+		if (error instanceof Error && error.name === 'TimeoutError') {
+			throw new Error(
+				`Google Colab did not respond within ${REQUEST_TIMEOUT_MS / 1000}s while running ${upstreamTool}. The operation may still be running in Colab. For colab_execute_code, split long work into shorter cells and pass an executionId so you can retry or reattach; otherwise check the state with colab_list_runtimes or colab_list_sessions before retrying.`,
+				{ cause: error },
+			)
+		}
+		throw error
+	}
+	return handleColabResponse(response)
+}
+
+function fetchColab(
+	upstreamTool: string,
+	args: Record<string, unknown>,
+	token: string,
+): Promise<Response> {
+	return fetch(COLAB_MCP_URL, {
 		body: JSON.stringify({
 			id: 1,
 			jsonrpc: '2.0',
@@ -349,7 +371,9 @@ async function callColabMcp(
 		method: 'POST',
 		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 	})
+}
 
+async function handleColabResponse(response: Response): Promise<unknown> {
 	const raw = await response.text()
 	if (!response.ok) {
 		let detail = raw.trim() || response.statusText
@@ -384,6 +408,10 @@ async function callColabMcp(
 		let hint = ''
 		if (response.status === 401 || response.status === 403) {
 			hint = ` Your connected Google account may not allow Colab access. Reconnect Google and allow ${COLAB_SCOPE}.`
+		}
+		if (response.status === 400 && /Invalid JSON payload/i.test(detail)) {
+			hint =
+				' The request had a field Colab does not recognise. Copy runtimeSpec exactly as returned by colab_list_runtime_specs instead of building it by hand.'
 		}
 		throw new Error(
 			`Google Colab MCP HTTP ${response.status}: ${detail}.${hint}`,
@@ -430,9 +458,20 @@ export async function handleColabTool(
 
 		case 'colab_create_runtime': {
 			const requestId = optionalString(args.requestId, 'requestId', 128)
+			const runtime = requireObject(args.runtime, 'runtime')
+			const spec = runtime.runtimeSpec
+			if (
+				spec === undefined ||
+				spec === null ||
+				(typeof spec !== 'object' && typeof spec !== 'string')
+			) {
+				throw new Error(
+					'runtime.runtimeSpec is required: pass a runtimeSpec exactly as returned by colab_list_runtime_specs.',
+				)
+			}
 			return callColab('create_runtime', {
 				...(requestId ? { requestId } : {}),
-				runtime: requireObject(args.runtime, 'runtime'),
+				runtime,
 			})
 		}
 

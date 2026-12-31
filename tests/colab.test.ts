@@ -207,6 +207,21 @@ describe('lib/colab', () => {
 		})
 	})
 
+	it('explains upstream timeouts clearly', async () => {
+		vi.mocked(fetch).mockRejectedValueOnce(
+			new DOMException(
+				'The operation was aborted due to timeout',
+				'TimeoutError',
+			),
+		)
+		await expect(
+			callColab('colab_execute_code', {
+				code: 'import time; time.sleep(60)',
+				runtime: 'runtimes/r1',
+			}),
+		).rejects.toThrow(/did not respond within 28s.*executionId/)
+	})
+
 	it('validates colab_execute_code targets and supports both session and runtime', async () => {
 		const fetchMock = vi.mocked(fetch)
 		await expect(
@@ -356,6 +371,23 @@ describe('lib/colab', () => {
 		expect(String(err)).toContain('Quota exceeded for Execute Code')
 		expect(String(err)).not.toContain('event: message')
 		expect(String(err)).toContain('try again')
+	})
+
+	it('requires runtimeSpec and explains upstream 400 payload errors', async () => {
+		await expect(
+			callColab('colab_create_runtime', { runtime: {} }),
+		).rejects.toThrow(/runtimeSpec is required/)
+		vi.mocked(fetch).mockResolvedValueOnce(
+			new Response(
+				'Invalid JSON payload received. Unknown name "key" at runtime.runtime_spec',
+				{ status: 400 },
+			),
+		)
+		await expect(
+			callColab('colab_create_runtime', {
+				runtime: { runtimeSpec: { key: 'x' } },
+			}),
+		).rejects.toThrow(/Copy runtimeSpec exactly/)
 	})
 
 	it('rejects invalid input types and unknown tool names', async () => {
