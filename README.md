@@ -1,450 +1,369 @@
 # Patmac MCP
 
-A small, self-hosted [MCP](https://modelcontextprotocol.io) server that runs on Vercel and lets an AI app (Claude, Gemini, Muse or any client that supports remote MCP servers with OAuth) work with GitHub, Vercel and Google accounts:
+One remote MCP URL that lets an AI app work in GitHub, Vercel, Google Search Console and Google Colab, acting as the person who connected it and with only the access each service needs.
 
-- **GitHub:** make GitHub-signed (**Verified**) commits, read a branch's latest commit, and archive or unarchive repositories.
-- **Google Search Console:** read search performance, URL inspection and sitemaps for every property a Google account can see.
-- **Vercel** (owner only): manage projects, environment variables, domains, DNS records and deployments.
-- **Google Colab** (owner only): create and run Colab runtimes and execute code on them.
+- Website: https://mcp.patmac.ca
+- MCP URL: **`https://mcp.patmac.ca/api/mcp`** (the `/api/mcp` part matters)
 
-It's a Next.js app (Cache Components, Tailwind CSS) with a small website, and there are two ways in:
+Works with any client that supports remote MCP servers with OAuth: Claude, Gemini, Muse, ChatGPT, MCP Inspector and others.
 
-- **The owner** approves an app with a passphrase (`MCP_AUTH_TOKEN`), and every tool runs with the owner's own tokens from the Vercel environment variables.
-- **Paying subscribers** (optional, through [Clerk](https://clerk.com)) sign in on the website, subscribe to a plan that includes the `paid_plan` feature, and connect their **own** GitHub and Google accounts. Their tools run with those accounts only; they never touch the owner's credentials, and the Vercel and Colab tools stay owner-only.
-
-Until Clerk keys are set, Clerk is switched off: the website still works, and the server is a single-owner server exactly as before.
-
-> **Using this code?** It's free for anyone under the [license](LICENSE) (MIT plus a branding condition): rename and rebrand your copy before you deploy it, because the Patmac name, branding and domains are not included. [TRADEMARKS.md](TRADEMARKS.md) lists exactly what to change.
+> **Running your own copy?** The code is free under the [license](LICENSE) (MIT plus a branding condition). Rename and rebrand before you deploy: the Patmac name, icons and domains are not included. [TRADEMARKS.md](TRADEMARKS.md) lists what to change, and [Self-hosting](#self-hosting) walks through the rest.
 
 ## Contents
 
-- [How it works](#how-it-works)
-- [Project layout](#project-layout)
-- [Tools](#tools)
-- [Setup](#setup)
-    1. [Fork and rename](#1-fork-and-rename)
-    2. [Deploy on Vercel](#2-deploy-on-vercel)
-    3. [Set the sign-in passphrase](#3-set-the-sign-in-passphrase-mcp_auth_token)
-    4. [GitHub token](#4-github-token-github_token)
-    5. [Vercel token](#5-vercel-token-vercel_token-optional)
-    6. [Google Search Console](#6-google-search-console-optional)
-    7. [Sentry](#7-sentry-optional)
-    8. [Clerk sign-in and billing](#8-clerk-sign-in-and-billing-optional)
-    9. [Redeploy](#9-redeploy)
-    10. [Connecting a client](#10-connecting-a-client)
-- [Setup for AI agents](#setup-for-ai-agents)
-- [Environment variable reference](#environment-variable-reference)
-- [Troubleshooting](#troubleshooting)
+- [Two ways in](#two-ways-in)
+- [Services and tools](#services-and-tools)
+- [How subscribers connect their accounts](#how-subscribers-connect-their-accounts)
+- [Security model](#security-model)
+- [Architecture](#architecture)
+- [Self-hosting](#self-hosting)
+- [Environment variables](#environment-variables)
+- [Connecting a client](#connecting-a-client)
 - [Development](#development)
+- [CI and the Sentry auto-fix pipeline](#ci-and-the-sentry-auto-fix-pipeline)
+- [Troubleshooting](#troubleshooting)
 - [License and branding](#license-and-branding)
 
-## How it works
+## Two ways in
+
+|                      | Owner                                               | Subscriber                                                                |
+| -------------------- | --------------------------------------------------- | ------------------------------------------------------------------------- |
+| Who                  | Whoever deployed the server                         | Anyone who signs up on the website and pays                               |
+| Approves an app with | The `MCP_AUTH_TOKEN` passphrase                     | Their [Clerk](https://clerk.com) sign-in (**Approve as &lt;email&gt;**)   |
+| Tools                | All of them                                         | Only the services their plan includes                                     |
+| Runs with            | The owner's credentials in the server's environment | Their own GitHub, Google and Vercel accounts, connected on `/connections` |
+| Plan check           | None                                                | Every request, through Clerk Billing                                      |
+
+**Subscriber plans.** Each of the four services sits behind its own Clerk Billing feature, and the feature key is the service id: `github`, `vercel`, `search_console`, `colab`. Today there is one plan and it includes all four. The owner sets prices in Clerk, and `/pricing` shows them with Clerk's pricing table, so no price lives in this repository.
+
+Clerk is optional. Until `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` is set, the website still builds and serves its pages, and the server is a single-owner server.
+
+## Services and tools
+
+Every tool needs its service's credentials. A tool whose credentials are missing answers with a message naming what to set (owner) or what to connect (subscriber), and the other tools keep working.
+
+### GitHub (feature `github`)
+
+| Tool                   | What it does                                                                                                          |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `commit_signed_files`  | Creates a GitHub-signed (**Verified**) commit with GraphQL `createCommitOnBranch`. Returns `{ oid, url, signature }`. |
+| `get_branch_head`      | Latest commit SHA, message and date of a branch.                                                                      |
+| `archive_repository`   | Archives a repository. `confirm` must be exactly `owner/repo`. Returns `{ repository, url, archived, changed }`.      |
+| `unarchive_repository` | Reverses `archive_repository`, with the same arguments.                                                               |
+
+Owner: `GITHUB_TOKEN`. Subscriber: their GitHub account with the `repo` scope. Archiving also needs admin on the repository. Committing under `.github/workflows/` needs workflow permission, which subscribers are not asked for.
+
+### Vercel (feature `vercel`)
+
+| Group                                                    | Tools                                                                                                                      |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Projects                                                 | `vercel_list_projects`, `vercel_get_project`, `vercel_create_project`, `vercel_edit_project`                               |
+| Environment variables (values never decrypted or echoed) | `vercel_list_env_vars`, `vercel_add_env_var`, `vercel_edit_env_var`, `vercel_delete_env_var`                               |
+| Project domains                                          | `vercel_list_project_domains`, `vercel_add_project_domain`, `vercel_remove_project_domain`, `vercel_verify_project_domain` |
+| Domains and DNS                                          | `vercel_list_domains`, `vercel_list_dns_records`, `vercel_create_dns_record`, `vercel_delete_dns_record`                   |
+| Deployments                                              | `vercel_list_deployments`, `vercel_get_deployment`, `vercel_trigger_redeploy`, `vercel_get_deployment_logs`                |
+
+Owner: `VERCEL_TOKEN`, and optionally `VERCEL_TEAM_ID`. Subscriber: the token they saved and the team saved with it. A subscriber's calls never fall back to the owner's team.
+
+### Google Search Console (feature `search_console`, read-only)
+
+| Tool                              | What it does                                                                                                                                              |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `search_console_list_sites`       | Every property the account can see, with its exact `siteUrl`.                                                                                             |
+| `search_console_search_analytics` | Clicks, impressions, CTR and position by query, page, date, country, device or search appearance, with filters. Defaults to the 28 days ending yesterday. |
+| `search_console_inspect_url`      | Index status, coverage, last crawl and canonical for one URL.                                                                                             |
+| `search_console_list_sitemaps`    | Submitted sitemaps with their errors and warnings.                                                                                                        |
+
+Owner: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`. Subscriber: their Google account with `webmasters.readonly`.
+
+### Google Colab (feature `colab`)
+
+Wraps Google's Colab MCP API (`colaboratory.googleapis.com/mcp`): `colab_get_subscription`, `colab_list_runtime_specs`, `colab_list_runtimes`, `colab_get_runtime`, `colab_create_runtime`, `colab_delete_runtime`, `colab_list_sessions`, `colab_create_session`, `colab_delete_session`, `colab_execute_code`.
+
+Owner: `COLAB_QUOTA_PROJECT` plus the `GOOGLE_*` credentials (or separate `COLAB_*` ones) with the `colaboratory` scope. Subscriber: their Google account with `colaboratory`.
+
+## How subscribers connect their accounts
+
+Everything happens on **`/connections`**, after subscribing on `/pricing`.
+
+| Service        | How it connects                           | Access asked for                                                    | Stored where                     |
+| -------------- | ----------------------------------------- | ------------------------------------------------------------------- | -------------------------------- |
+| GitHub         | Clerk social connection (GitHub)          | `repo`                                                              | Clerk holds the OAuth token      |
+| Search Console | Clerk social connection (Google)          | `https://www.googleapis.com/auth/webmasters.readonly`               | Clerk holds the OAuth token      |
+| Colab          | The same Google connection                | `https://www.googleapis.com/auth/colaboratory`                      | Clerk holds the OAuth token      |
+| Vercel         | A token the subscriber creates and pastes | Whatever the token allows; the page asks for one team and an expiry | Neon, encrypted with AES-256-GCM |
+
+- **GitHub and Google.** The page asks Clerk for the scope only when the subscriber connects that service (`createExternalAccount` or `reauthorize` with `additionalScopes`). Search Console and Colab share one Google account, and connecting one keeps the other's scope. At call time the server reads the token from Clerk (`getUserOauthAccessToken`) and skips any token without the scope.
+- **Vercel.** Vercel has no OAuth flow for this, so the subscriber makes a token at [vercel.com/account/settings/tokens](https://vercel.com/account/settings/tokens), ideally scoped to one team with an expiry, and pastes it with an optional team ID (`team_...`). The server checks it with Vercel (`/v2/user`, the team if given, and the token's own expiry when Vercel reports one), encrypts it and stores it in the `vercel_tokens` table. Only the Vercel username, team and dates are ever shown back. A token past its expiry is not used.
+- **Disconnecting.** Each service has a disconnect button. For GitHub and Google it removes the account from Clerk; for Vercel it deletes the stored token. Subscribers can also revoke access on GitHub, Google or Vercel directly.
+
+## Security model
+
+- **Owner credentials stay with the owner.** A subscriber's request never reads `GITHUB_TOKEN`, `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `GOOGLE_*` or `COLAB_*`. If their own account isn't connected, the tool says so and stops.
+- **The plan is checked on every request.** The approval page reads features from the live Clerk session. After that, every MCP request and every refresh-token exchange asks Clerk Billing which features the plan includes, cached per user for 5 minutes (30 seconds when nothing is unlocked). A cancelled plan keeps working until the end of its paid period; then requests get a 403 that points to `/pricing`. Lookups fail closed: no Clerk key, no subscription or a Clerk error means nothing is unlocked.
+- **Tools are filtered per service.** `tools/list` returns only the unlocked services' tools, and `tools/call` refuses a locked one.
+- **Minimal scopes.** GitHub `repo`; Google `webmasters.readonly` and `colaboratory`; Vercel whatever the pasted token allows. Each scope is asked for only when its service is connected.
+- **Stored secrets are encrypted.** Vercel tokens are sealed with AES-256-GCM under `TOKEN_ENCRYPTION_KEY`. GitHub and Google tokens stay in Clerk and are never stored here.
+- **Nothing sensitive is logged.** Sentry gets no headers, cookies, query strings, bodies, MCP inputs or outputs, or stack-frame variables.
+- **Apps never see account tokens.** They hold only this server's own signed OAuth tokens.
+
+## Architecture
 
 ```
-                                        ┌─ owner: approves with MCP_AUTH_TOKEN ──▶ owner's tokens (Vercel env vars)
-AI app ──(OAuth 2.1 + PKCE)──▶ https://<your-domain>/api/mcp
-                                        └─ subscriber: approves signed in with Clerk ──▶ their own GitHub / Google
-                                           (plan must include the paid_plan feature)      tokens, read from Clerk
+ AI app ──OAuth 2.1 + PKCE──▶ /api/oauth/*   register · authorize · token
+   │                              │
+   │ Bearer token                 └─ approval page: owner passphrase, or
+   ▼                                 "Approve as <email>" (Clerk session + features)
+ /api/mcp ──▶ server/mcp.ts
+   │
+   ├─ owner ───────▶ env credentials ──▶ GitHub · Vercel · Search Console · Colab
+   │
+   └─ subscriber ──▶ Clerk Billing features (cached)
+                     ├─ GitHub / Google tokens ◀── Clerk external accounts
+                     └─ Vercel token ◀── Neon (AES-256-GCM)
 
-Website (static pages): /  /pricing  /sign-in  /sign-up  /account
+ Website, static shells: /  /pricing  /connections  /account  /sign-in  /sign-up
 ```
 
-1. You add `https://<your-domain>/api/mcp` to your AI app as a custom connector.
-2. The app finds the sign-in details automatically (`/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`), registers itself (dynamic client registration) and opens the server's approval page (`/api/oauth/authorize`).
-3. On that page:
-    - **The owner** types the passphrase (`MCP_AUTH_TOKEN`) and presses **Approve & Connect**.
-    - **A subscriber** who is signed in with Clerk and whose plan includes the `paid_plan` feature presses **Approve as &lt;their email&gt;**. Anyone not signed in gets a sign-in link instead.
-4. The server gives the app a signed access token (valid 1 day) and refresh token (valid 1 year).
-5. Each tool call runs with the right credentials:
-    - **Owner:** the tokens stored in the Vercel project's environment variables (`GITHUB_TOKEN`, `VERCEL_TOKEN`, Google and Colab credentials).
-    - **Subscriber:** the OAuth tokens Clerk holds for the GitHub and Google accounts they connected, read with the Clerk Backend API (`getUserOauthAccessToken`). The server re-checks that their plan still includes the paid feature (answers cached for up to 5 minutes), so a cancelled plan stops working at the end of its paid period.
+- **Next.js 16 with Cache Components.** Pages are non-async static shells; the signed-in parts (plan badges, connection status) stream into `Suspense` holes. Tailwind CSS 4, React 19, Zod 4, Biome.
+- **Route handlers wrap plain handlers.** The MCP and OAuth endpoints in `server/` are Node-style `(req, res)` handlers. `app/api/**/route.ts` serves them through `lib/route-adapter.ts`, so they stay easy to test.
+- **OAuth 2.1 authorization server.** Discovery at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` (rewrites in `next.config.ts`), dynamic client registration, authorization code with PKCE (`S256`) and refresh tokens.
+- **Stateless tokens.** Codes and tokens are HMAC-signed with `MCP_AUTH_TOKEN`; no session is stored. Access tokens last 1 day, refresh tokens 1 year. Subscriber tokens carry the Clerk user id; owner tokens carry none. Changing `MCP_AUTH_TOKEN` signs out every app.
+- **Clerk middleware.** `proxy.ts` (the Next.js 16 name for middleware) runs Clerk only when it is configured. `/api/mcp` takes bearer tokens and stays out of it.
 
-    Apps never see any of those tokens.
+| Path             | Contents                                                                                                                                                                                                                                                                                        |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app/`           | Pages, `app/api/**` route handlers, `manifest.ts` and the icons (`icon.svg`, `favicon.ico`, `apple-icon.png`)                                                                                                                                                                                   |
+| `components/`    | Header, footer, pricing and connection widgets; site name and URLs in `site-config.ts`                                                                                                                                                                                                          |
+| `server/`        | `mcp.ts` (JSON-RPC, tool routing, owner and subscriber paths) and `oauth/*.ts`                                                                                                                                                                                                                  |
+| `lib/`           | Tools (`github-repos.ts`, `vercel.ts`, `search-console.ts`, `colab.ts`), `services.ts` (services, features, scopes), `subscriber.ts` (Billing checks, Clerk tokens), `connections.ts`, `vercel-tokens.ts` (encryption and Neon), `clerk-config.ts`, `oauth.ts`, `sentry.ts`, `route-adapter.ts` |
+| `db/migrations/` | `001_vercel_tokens.sql`                                                                                                                                                                                                                                                                         |
+| `scripts/`       | Sentry auto-fix scripts for GitHub Actions, and `generate-icons.py`                                                                                                                                                                                                                             |
+| `public/`        | `icon-192.png`, `icon-512.png`                                                                                                                                                                                                                                                                  |
+| `tests/`         | Vitest unit tests                                                                                                                                                                                                                                                                               |
 
-Sign-in is stateless: tokens are HMAC-signed with `MCP_AUTH_TOKEN` and nothing is stored, so any number of apps can be connected at the same time. Changing `MCP_AUTH_TOKEN` signs every app out, the owner's and every subscriber's.
+## Self-hosting
 
-## Project layout
+You need GitHub and [Vercel](https://vercel.com), and for the optional parts [Google Cloud](https://console.cloud.google.com), [Clerk](https://clerk.com), [Stripe](https://stripe.com) (production billing), [Neon](https://neon.tech) and [Sentry](https://sentry.io).
 
-| Path                  | What's in it                                                                                                                                                                                                                                       |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server/`             | The MCP server (`server/mcp.ts`) and the OAuth endpoints (`server/oauth/*.ts`), written as Node-style `(req, res)` handlers                                                                                                                        |
-| `app/api/**/route.ts` | Next.js route handlers that serve those handlers through `lib/route-adapter.ts` (`/api/mcp`, `/api/oauth/*`)                                                                                                                                       |
-| `app/`                | The website: home page, `/pricing` (Clerk pricing table), `/sign-in`, `/sign-up` and `/account` (Clerk user profile: connected accounts and billing). Pages are static shells (Cache Components), with the signed-in parts streamed in             |
-| `components/`         | Shared page components (header, footer, site URLs in `site-config.ts`)                                                                                                                                                                             |
-| `lib/`                | Tool implementations (`github-repos.ts`, `search-console.ts`, `vercel.ts`, `colab.ts`), OAuth helpers (`oauth.ts`), Clerk settings (`clerk-config.ts`), subscriber checks and tokens (`subscriber.ts`), Sentry (`sentry.ts`) and the route adapter |
-| `proxy.ts`            | Clerk's middleware (Next.js 16 "proxy"), only active when Clerk is configured. `/api/mcp` takes bearer tokens only and stays out of it                                                                                                             |
-| `next.config.ts`      | Cache Components, plus the rewrites for `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`                                                                                                                      |
-| `scripts/`            | The Sentry auto-fix scripts run by GitHub Actions                                                                                                                                                                                                  |
-| `tests/`              | Vitest unit tests                                                                                                                                                                                                                                  |
+Add each variable in **Vercel → Project → Settings → Environment Variables** and mark secrets **Sensitive**. Vercel applies changes only to new deployments, and `NEXT_PUBLIC_*` values are built into the pages, so redeploy after changing any of them.
 
-## Tools
+### 1. Fork and rebrand
 
-Which tools a connection gets depends on who approved it:
-
-| Tools                                        | Owner                            | Subscriber                                                       |
-| -------------------------------------------- | -------------------------------- | ---------------------------------------------------------------- |
-| `commit_signed_files`, `get_branch_head`     | Yes, with `GITHUB_TOKEN`         | Yes, with their own GitHub account connected in Clerk            |
-| `archive_repository`, `unarchive_repository` | Yes, with `GITHUB_TOKEN`         | Yes, with their own GitHub account (they need admin on the repo) |
-| `search_console_*`                           | Yes, with `GOOGLE_*`             | Yes, with their own Google account connected in Clerk            |
-| `vercel_*`                                   | Yes, with `VERCEL_TOKEN`         | No                                                               |
-| `colab_*`                                    | Yes, with `COLAB_*` / `GOOGLE_*` | No                                                               |
-
-A subscriber who hasn't connected GitHub or Google yet gets a message telling them to connect it on the `/account` page.
-
-### GitHub: signed commits
-
-- `commit_signed_files`: creates a GitHub-signed (**Verified**) commit through GraphQL `createCommitOnBranch`. Returns `{ oid, url, signature: { isValid, state, wasSignedByGitHub } }`.
-- `get_branch_head`: returns the latest commit SHA and message of a branch.
-
-### GitHub: repository archiving
-
-- `archive_repository`: archives a repository (makes it read-only). Takes `owner`, `repo` and `confirm`, which must be exactly `owner/repo`. Returns `{ repository, url, archived, changed }`; `changed` is `false` when it was already archived.
-- `unarchive_repository`: reverses `archive_repository`, with the same arguments and result.
-
-### Google Search Console (read-only)
-
-- `search_console_list_sites`: every property the Google account can see, with its exact `siteUrl`.
-- `search_console_search_analytics`: clicks, impressions, CTR and position, by query, page, date, country, device or search appearance, with filters. Defaults to the 28 days ending yesterday.
-- `search_console_inspect_url`: index status, coverage, last crawl and canonical for one URL.
-- `search_console_list_sitemaps`: submitted sitemaps with their errors and warnings.
-
-### Vercel (owner only)
-
-- **Projects:** `vercel_list_projects`, `vercel_get_project`, `vercel_create_project`, `vercel_edit_project`
-- **Environment variables** (values are never decrypted or echoed): `vercel_list_env_vars`, `vercel_add_env_var`, `vercel_edit_env_var`, `vercel_delete_env_var`
-- **Project domains:** `vercel_list_project_domains`, `vercel_add_project_domain`, `vercel_remove_project_domain`, `vercel_verify_project_domain`
-- **Domains and DNS:** `vercel_list_domains`, `vercel_list_dns_records`, `vercel_create_dns_record`, `vercel_delete_dns_record`
-- **Deployments:** `vercel_list_deployments`, `vercel_get_deployment`, `vercel_trigger_redeploy`, `vercel_get_deployment_logs`
-
-### Google Colab (owner only)
-
-Wraps Google's Colab MCP API (`colaboratory.googleapis.com`): `colab_get_subscription`, `colab_list_runtime_specs`, `colab_list_runtimes`, `colab_get_runtime`, `colab_create_runtime`, `colab_delete_runtime`, `colab_list_sessions`, `colab_create_session`, `colab_delete_session`, `colab_execute_code`.
-
-Each group only needs its own credentials. Tools whose credentials aren't set answer with a message naming the missing environment variable (or, for a subscriber, the account to connect), and the others keep working.
-
-## Setup
-
-You need a GitHub account, a free [Vercel](https://vercel.com) account, and, for Search Console, a Google account with access to [Google Cloud](https://console.cloud.google.com). Paid subscriptions also need a [Clerk](https://clerk.com) account and, in production, a [Stripe](https://stripe.com) account.
-
-### 1. Fork and rename
-
-1. Fork or copy this repository into your own GitHub account.
-2. Rename and rebrand it as [TRADEMARKS.md](TRADEMARKS.md) describes (name, `package.json`, `SERVER_NAME` in `server/mcp.ts`, the approval page in `server/oauth/authorize.ts`, the site title in `app/layout.tsx`, the URLs in `components/site-config.ts`, the page text and icon in `app/`, `.github/workflows/claude.yml`, the Sentry defaults in `scripts/`). This is a condition of using the code.
+Fork the repository and rename everything [TRADEMARKS.md](TRADEMARKS.md) lists. This is a condition of the license.
 
 ### 2. Deploy on Vercel
 
-1. Go to [vercel.com/new](https://vercel.com/new) and import your repository.
-2. Vercel detects **Next.js**. `vercel.json` already sets the framework, the install command (`bun install --frozen-lockfile`) and the build command (`bun run build`), so there's nothing else to set. `next.config.ts` adds the `/.well-known/...` routes.
-3. Deploy. It's fine that tools fail until the environment variables below are set; the website works without any of them.
-4. Optional: add your own domain under **Project → Settings → Domains** ([Vercel docs](https://vercel.com/docs/domains)). Otherwise use the `*.vercel.app` address Vercel gives you.
+Import the repository at [vercel.com/new](https://vercel.com/new). `vercel.json` already sets the framework (`nextjs`), the install command (`bun install --frozen-lockfile`) and the build command (`bun run build`). The first deploy works with no variables: the website loads, and tools explain what is missing. Add your own domain under **Settings → Domains**; Clerk production needs one.
 
-Every variable below goes in **Project → Settings → Environment Variables** ([Vercel docs](https://vercel.com/docs/environment-variables)). Mark secrets as **Sensitive**. Add them to **Production**, plus **Preview** if you want to test preview deployments.
-
-### 3. Set the sign-in passphrase (`MCP_AUTH_TOKEN`)
-
-This is the passphrase you type on the approval page when an app connects, and the key that signs every token. Generate a long random value:
+### 3. Owner passphrase
 
 ```bash
 openssl rand -hex 32
 ```
 
-Save it as `MCP_AUTH_TOKEN` and keep it somewhere safe (a password manager). Anyone who has it can connect an app to your server as the owner. It also signs subscribers' tokens, so it's required even if only subscribers will connect.
+Save the value as `MCP_AUTH_TOKEN` and in your password manager. It is the owner's passphrase and the key that signs every token, so it is required even if only subscribers will connect.
 
-### 4. GitHub token (`GITHUB_TOKEN`)
+### 4. Owner credentials (each optional)
 
-This is the owner's token, used only for connections approved with the passphrase. Subscribers use their own GitHub account ([step 8c](#8-clerk-sign-in-and-billing-optional)).
+**GitHub.** Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) for your account or organization, on all or selected repositories, and save it as `GITHUB_TOKEN`:
 
-Create a **fine-grained personal access token** at [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new) ([GitHub docs](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)):
+| Permission     | Access         | Needed for                                         |
+| -------------- | -------------- | -------------------------------------------------- |
+| Metadata       | Read-only      | Everything (added automatically)                   |
+| Contents       | Read and write | `commit_signed_files`, `get_branch_head`           |
+| Workflows      | Read and write | Only to commit under `.github/workflows/`          |
+| Administration | Read and write | Only `archive_repository` / `unarchive_repository` |
 
-1. **Resource owner:** your account (or the organization that owns the repositories).
-2. **Repository access:** **All repositories**, or **Only select repositories** for the ones the server may touch.
-3. **Repository permissions:**
+**Vercel.** Create a token at [vercel.com/account/settings/tokens](https://vercel.com/account/settings/tokens), scoped to the team to manage, and save it as `VERCEL_TOKEN`. Optionally set `VERCEL_TEAM_ID` (`team_...`, from **Team → Settings → General**) as the default team.
 
-    | Permission     | Access         | Needed for                                             |
-    | -------------- | -------------- | ------------------------------------------------------ |
-    | Metadata       | Read-only      | Everything (GitHub adds it automatically)              |
-    | Contents       | Read and write | `commit_signed_files`, `get_branch_head`               |
-    | Workflows      | Read and write | Only to commit files under `.github/workflows/`        |
-    | Administration | Read and write | Only for `archive_repository` / `unarchive_repository` |
+**Search Console and Colab.**
 
-4. Pick an expiry, generate the token and save it as `GITHUB_TOKEN`.
+1. In a Google Cloud project, enable the [Search Console API](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com) and the [Colab API](https://console.cloud.google.com/apis/library/colaboratory.googleapis.com) (`colaboratory.googleapis.com`).
+2. In [Google Auth Platform](https://console.cloud.google.com/auth/overview): set **Branding** with your own name, choose **External** under **Audience** and press **Publish app** (in **Testing**, refresh tokens expire after 7 days), and add the scopes below under **Data access**.
+3. Under [Clients](https://console.cloud.google.com/auth/clients), create a **Web application** client with the redirect URI `https://developers.google.com/oauthplayground`. Save its ID and secret as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+4. In the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground), open the gear menu, tick **Use your own OAuth credentials** and enter the client. In **Step 1**, type the scopes separated by spaces and press **Authorize APIs**:
+    - `https://www.googleapis.com/auth/webmasters.readonly` for Search Console
+    - `https://www.googleapis.com/auth/colaboratory` for Colab
+5. Sign in as the account that owns your properties. In **Step 2**, press **Exchange authorization code for tokens** and save the **Refresh token** as `GOOGLE_REFRESH_TOKEN`. You can remove the Playground redirect URI afterwards.
+6. For Colab, set `COLAB_QUOTA_PROJECT` to the project ID. Set `COLAB_CLIENT_ID`, `COLAB_CLIENT_SECRET` and `COLAB_REFRESH_TOKEN` only if Colab should use a different client or token.
 
-When it expires, make a new one and replace the value (then redeploy).
+Your own account works with an unverified app (Google shows a warning you can click past). If Google later refuses the refresh token, repeat steps 4 and 5.
 
-### 5. Vercel token (`VERCEL_TOKEN`, optional)
+### 5. Clerk: sign-in and billing
 
-Only needed for the `vercel_*` tools, which are owner-only.
+**a. Application and keys.** Create an application at [dashboard.clerk.com](https://dashboard.clerk.com) with your own name. Email plus GitHub and Google sign-in works well. From **Configure → API keys**, set:
 
-1. Create a token at [vercel.com/account/tokens](https://vercel.com/account/tokens), scoped to the team (or personal account) the server should manage. Save it as `VERCEL_TOKEN`.
-2. Optional: set `VERCEL_TEAM_ID` to your team's ID (**Team → Settings → General → Team ID**, it starts with `team_`). Tools use it when a call doesn't name a team.
+- `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (switches Clerk on)
+- `CLERK_SECRET_KEY`
+- `NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in` and `NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up`
 
-### 6. Google Search Console (optional)
+**b. Billing.** In **Billing → Settings**, turn on Billing with plans **for users** (the server checks each user's own subscription, not an organization's). Then create:
 
-Only needed for the owner's `search_console_*` tools. The server reads Search Console with one Google refresh token for your own account, so it sees exactly the properties your Google account sees in [Search Console](https://search.google.com/search-console). Subscribers connect their own Google account instead ([step 8d](#8-clerk-sign-in-and-billing-optional)), but the Google Cloud project and API in step 6a serve both.
+1. Four **features** with exactly these keys:
 
-**a. Google Cloud project and API**
+    | Feature key      | Unlocks              |
+    | ---------------- | -------------------- |
+    | `github`         | GitHub tools         |
+    | `vercel`         | Vercel tools         |
+    | `search_console` | Search Console tools |
+    | `colab`          | Colab tools          |
 
-1. Pick or [create a Google Cloud project](https://console.cloud.google.com/projectcreate).
-2. Enable the [Google Search Console API](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com) in it.
+2. One **plan for users** that includes all four. Price, period and trial are yours to choose. You can split services into separate plans later without changing code.
 
-**b. OAuth consent screen** ([Google Auth Platform](https://console.cloud.google.com/auth/overview))
+`/pricing` shows the plans with Clerk's `<PricingTable />`, and the **Billing** tab on `/account` lets subscribers change or cancel. The development instance charges through Clerk's test gateway (Stripe test cards).
 
-1. **Branding:** set an app name (your own, not Patmac), a support email and a developer contact email.
-2. **Audience:** choose **External** and press **Publish app** so its status is **In production**. In **Testing**, Google expires refresh tokens after 7 days. An unverified app in production works for your own account; Google shows an "unverified app" warning on the consent screen that you can click past.
-3. **Data access:** add the scope `https://www.googleapis.com/auth/webmasters.readonly`.
+**c. GitHub social connection.** In **Configure → SSO connections → GitHub**, turn on **Use custom credentials** (Clerk's shared credentials can't ask for extra scopes) and copy the callback URL. Create a [GitHub OAuth App](https://github.com/settings/applications/new) with your domain as the homepage and that callback URL, generate a client secret, and paste the client ID and secret into Clerk. Leave Clerk's default scopes: `/connections` asks for `repo` when a subscriber connects GitHub. A GitHub OAuth App takes one callback URL, so use one app per Clerk instance.
 
-**c. OAuth client** ([Clients](https://console.cloud.google.com/auth/clients))
+**d. Google social connection.** In **Configure → SSO connections → Google**, turn on **Use custom credentials** and copy the redirect URI. Then, in a Google Cloud project:
 
-1. Create a client of type **Web application**.
-2. Under **Authorized redirect URIs**, add `https://developers.google.com/oauthplayground`.
-3. Save the **Client ID** as `GOOGLE_CLIENT_ID` and the **Client secret** as `GOOGLE_CLIENT_SECRET`.
+1. Enable the **Search Console API** and the **Colab API**. Subscribers' calls are billed to the project that owns this OAuth client, so both APIs must be on here.
+2. Create a **Web application** client with Clerk's redirect URI, and paste its ID and secret into Clerk.
+3. Under **Data access**, add `webmasters.readonly` and `colaboratory`.
+4. Under **Audience**, publish the app and submit it for [OAuth verification](https://support.google.com/cloud/answer/13463073): branding, a privacy policy on your domain, a reason for each scope and usually a demo video. These scopes are sensitive or restricted, so **until Google approves, only the test users listed under Audience can grant them**, and while the app is in **Testing** their grants expire after 7 days.
 
-**d. Refresh token** ([OAuth 2.0 Playground](https://developers.google.com/oauthplayground))
+**e. Production instance.** Create Clerk's production instance on your own domain (`*.vercel.app` isn't allowed; if another Clerk app already uses your apex domain, use a subdomain such as `mcp.example.com`). Add the CNAME records Clerk lists (typically `clerk`, `accounts`, `clkmail` and two DKIM records) and wait until Clerk shows them verified. Then, in the production instance:
 
-1. Open the gear menu (top right), tick **Use your own OAuth credentials**, and enter the client ID and secret.
-2. In **Step 1**, type `https://www.googleapis.com/auth/webmasters.readonly` in the box under the API list and press **Authorize APIs**.
-3. Sign in with the Google account that owns your Search Console properties and allow access.
-4. In **Step 2**, press **Exchange authorization code for tokens** and copy the **Refresh token**. Save it as `GOOGLE_REFRESH_TOKEN`.
-5. Optional: remove the Playground redirect URI from the client again. The refresh token keeps working.
+- recreate the four features and the plan, and connect **Stripe** under **Billing → Settings → Payment gateway**;
+- set up both SSO connections again (a second GitHub OAuth App, and Clerk's production redirect URI on the Google client);
+- put the `pk_live_...` and `sk_live_...` keys in Vercel's **Production** environment, and keep the test keys for **Preview**.
 
-If a tool later says Google refused the refresh token (revoked, or the app went back to Testing), repeat step d.
+### 6. Neon: Vercel token storage
+
+Only needed for subscribers' Vercel tools.
+
+1. Create a Neon project, or add Neon from the Vercel Marketplace, which sets `DATABASE_URL` for you. Otherwise copy the connection string into `DATABASE_URL`.
+2. Run `db/migrations/001_vercel_tokens.sql` in Neon's SQL editor, or skip it: the server creates the table on first use.
+3. Generate the encryption key and save it as `TOKEN_ENCRYPTION_KEY` (64 hex characters, or 32 bytes as base64):
+
+    ```bash
+    openssl rand -hex 32
+    ```
+
+    Changing this key makes every stored token unreadable, and subscribers have to paste theirs again.
+
+Without both variables, the Vercel form answers "Vercel tokens aren't set up on this server."
 
 ### 7. Sentry (optional)
 
-To get errors, traces and logs in [Sentry](https://sentry.io), create a Node.js (or Next.js) project there and set `SENTRY_DSN` to its DSN (**Project Settings → Client Keys**). Nothing is sent while it's unset. See [Sentry details](#sentry).
+Create a Node.js or Next.js project in Sentry and set `SENTRY_DSN`. Every handler is wrapped in `withSentry` (`lib/sentry.ts`): a trace per request, an `mcp.tool` span per tool call, uncaught errors and failed tool calls reported with the tool name, a log per failed call, and a flush before the function returns. Data collection is off, as [Security model](#security-model) describes.
 
-### 8. Clerk sign-in and billing (optional)
+### 8. Redeploy and check
 
-Skip this step for a single-owner server. With it, people can sign up on your website, pay for a plan through [Clerk Billing](https://clerk.com/docs/billing/overview), connect their own GitHub and Google accounts, and approve their AI app without your passphrase. You set the prices.
+```bash
+curl -s https://<your-domain>/.well-known/oauth-protected-resource
+```
 
-**a. Clerk application and keys**
+`resource` should be `https://<your-domain>/api/mcp`, and a `POST` to `/api/mcp` without a token should return 401 with a `WWW-Authenticate` header.
 
-1. Sign in at [dashboard.clerk.com](https://dashboard.clerk.com) and create an application (your own name, not Patmac). Pick the sign-in options you want; email plus GitHub and Google works well, because subscribers connect those accounts anyway.
-2. Open **Configure → API keys** and copy the **Publishable key** (`pk_test_...`) and **Secret key** (`sk_test_...`).
-3. In Vercel, set:
-    - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`: the publishable key. Setting it is what switches Clerk on. It's built into the pages, so it only takes effect after a new build.
-    - `CLERK_SECRET_KEY`: the secret key (mark it **Sensitive**).
-    - `NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in` and `NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up`, so Clerk uses this site's own pages.
-    - Optional: `CLERK_PAID_FEATURE`, only if your feature's key isn't `paid_plan` (next step).
+## Environment variables
 
-**b. Billing, plans and the `paid_plan` feature**
+Never commit values. [`.env.example`](.env.example) has the same list in the same groups.
 
-1. Open **Billing → Settings** and turn on Billing, with plans **for users** (this server checks each user's own subscription, not organizations').
-2. Open **Billing → Plans → Plans for Users** and create the plan or plans you want to sell. Price, billing period and any free trial are your choice.
-3. In each paid plan, add a **Feature** named `Paid plan` with the key **`paid_plan`** (Clerk feature keys are slugs). This key is what the server checks with `has({ feature: 'paid_plan' })`. Attach it to every plan that should get MCP access, and to no free plan. If you use a different key, set `CLERK_PAID_FEATURE` to it.
-4. The `/pricing` page shows your plans with Clerk's pricing table, and `/account` lets subscribers manage their plan and payment method.
-5. Development instances charge through Clerk's test gateway (use Stripe test cards). For **production**, open **Billing → Settings → Payment gateway** in the production instance and connect your own [Stripe](https://stripe.com) account. Clerk processes the payments through it.
+| Variable                                                        | Group   | Required                           | Notes                                                                                                         |
+| --------------------------------------------------------------- | ------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `MCP_AUTH_TOKEN`                                                | Owner   | Yes                                | Owner passphrase and token-signing key (`openssl rand -hex 32`). Also works as a raw bearer token for scripts |
+| `GITHUB_TOKEN`                                                  | Owner   | For owner GitHub tools             | Fine-grained token, permissions above                                                                         |
+| `VERCEL_TOKEN`                                                  | Owner   | For owner Vercel tools             | Scope it to one team                                                                                          |
+| `VERCEL_TEAM_ID`                                                | Owner   | No                                 | Default team, `team_...`                                                                                      |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                      | Owner   | For owner Search Console and Colab | The client that issued the refresh token                                                                      |
+| `GOOGLE_REFRESH_TOKEN`                                          | Owner   | For owner Search Console and Colab | `webmasters.readonly`, plus `colaboratory` for Colab                                                          |
+| `COLAB_QUOTA_PROJECT`                                           | Owner   | For owner Colab                    | Project with the Colab API on; sent as `x-goog-user-project`                                                  |
+| `COLAB_CLIENT_ID`, `COLAB_CLIENT_SECRET`, `COLAB_REFRESH_TOKEN` | Owner   | No                                 | Override the `GOOGLE_*` values for Colab                                                                      |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`                             | Clerk   | For subscribers                    | Switches Clerk on. Built into the pages: redeploy after changing it                                           |
+| `CLERK_SECRET_KEY`                                              | Clerk   | With the publishable key           | Billing checks and subscribers' OAuth tokens                                                                  |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`                                 | Clerk   | Recommended                        | `/sign-in`                                                                                                    |
+| `NEXT_PUBLIC_CLERK_SIGN_UP_URL`                                 | Clerk   | Recommended                        | `/sign-up`                                                                                                    |
+| `DATABASE_URL`                                                  | Storage | For subscriber Vercel tools        | Neon connection string                                                                                        |
+| `TOKEN_ENCRYPTION_KEY`                                          | Storage | For subscriber Vercel tools        | 32 bytes: 64 hex characters or base64                                                                         |
+| `SENTRY_DSN`                                                    | Sentry  | No                                 | Nothing is sent when unset                                                                                    |
+| `SENTRY_ENVIRONMENT`                                            | Sentry  | No                                 | Defaults to `VERCEL_ENV`                                                                                      |
+| `SENTRY_TRACES_SAMPLE_RATE`                                     | Sentry  | No                                 | `0` to `1`, default `1.0`                                                                                     |
 
-**c. GitHub connection (custom credentials, `repo` scope)**
+Vercel sets `VERCEL_ENV` and `VERCEL_GIT_COMMIT_SHA` itself. The GitHub Actions secrets are in [CI](#ci-and-the-sentry-auto-fix-pipeline).
 
-Subscribers' GitHub tools run with the token Clerk holds for their connected GitHub account, so Clerk needs your own GitHub OAuth app with the `repo` scope.
+## Connecting a client
 
-1. In Clerk, open **Configure → SSO connections → Add connection → For all users → GitHub**, and turn on **Use custom credentials**. Copy the **Callback URL** (authorized redirect URI) Clerk shows.
-2. On GitHub, open [Settings → Developer settings → OAuth Apps → New OAuth App](https://github.com/settings/applications/new). Set the homepage URL to your domain and the **Authorization callback URL** to the one Clerk showed. Register it, then generate a client secret.
-3. Paste the **Client ID** and **Client secret** into Clerk.
-4. Under **Scopes**, add **`repo`** next to Clerk's defaults, and save.
-
-`repo` is broad: it gives read and write access to every public and private repository the subscriber can reach, which is what signed commits and archiving need. Say so on your pricing or home page so subscribers know what they grant. Archiving also needs the subscriber to be an admin of the repository. GitHub refuses changes under `.github/workflows/` unless the token also has the `workflow` scope; add it only if subscribers should be able to commit workflow files.
-
-**d. Google connection (custom credentials, Search Console scope)**
-
-1. In Clerk, open **Configure → SSO connections → Add connection → For all users → Google**, turn on **Use custom credentials**, and copy the **Authorized redirect URI** Clerk shows.
-2. In [Google Cloud](https://console.cloud.google.com), in the project with the [Search Console API](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com) enabled (step 6a), open [Clients](https://console.cloud.google.com/auth/clients) and create an OAuth client of type **Web application**. Under **Authorized redirect URIs**, add the URI Clerk showed. Use a separate client from the owner's Playground client if you like; either works.
-3. In the consent screen's **Data access**, add the scope `https://www.googleapis.com/auth/webmasters.readonly`.
-4. Paste the **Client ID** and **Client secret** into Clerk. Under **Scopes**, add `https://www.googleapis.com/auth/webmasters.readonly`, and save.
-
-`webmasters.readonly` is a **sensitive scope**. Before the general public can grant it, Google requires your OAuth app to pass [verification](https://support.google.com/cloud/answer/13463073) (branding, privacy policy on your domain, a scope justification and usually a demo video). Until then, only the **test users** you list under **Audience** can grant it, and while the app is in **Testing** Google expires their grants after 7 days, so they have to reconnect Google on `/account` each week.
-
-**e. Production instance and domain**
-
-1. In Clerk, create the **production instance** and set its domain to your own domain (Clerk doesn't allow `*.vercel.app` in production).
-2. Add the DNS records Clerk lists (in Vercel: **Domains → your domain → DNS records**) and wait until Clerk shows them as verified.
-3. Production keys are separate: set the production `pk_live_...` and `sk_live_...` keys as `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` for Vercel's **Production** environment, and keep the test keys for **Preview**.
-4. Check that the production instance has Billing on, your plans with the `paid_plan` feature, Stripe connected, and both SSO connections with custom credentials and the scopes above. Add Clerk's production callback URLs to the GitHub OAuth app and the Google client (a GitHub OAuth app takes one callback URL, so use a second OAuth app for development if you need both).
-
-Then redeploy (next step). The **Approve as &lt;email&gt;** button on the approval page appears for signed-in users whose plan includes the feature.
-
-### 9. Redeploy
-
-Vercel only applies environment variable changes to new deployments, and `NEXT_PUBLIC_*` values are built into the pages. Open **Deployments**, choose the latest one, and press **Redeploy** (or push a commit).
-
-### 10. Connecting a client
-
-The connector URL is your domain **followed by `/api/mcp`**:
+Add the MCP URL as a custom connector:
 
 ```
 https://<your-domain>/api/mcp
 ```
 
-> **Common mistake:** entering just `https://<your-domain>`. The bare domain is the website, not the MCP endpoint, so the app signs in fine but then shows "Couldn't finish connecting" or "Needs reconnecting". The URL must end in `/api/mcp`.
+The bare domain is the website, not the endpoint: the app signs in but then says "Couldn't finish connecting".
 
-**Claude** (web, desktop or mobile)
+- **Claude:** **Settings → Connectors** (shown as **Plugins** or **Connections** in some apps) → **Add custom connector** → paste the URL → **Connect**.
+- **Gemini:** **Connectors → Add custom connector**.
+- **Others:** add a remote MCP server with OAuth sign-in.
 
-1. Open **Settings → Connectors** (shown as **Plugins** or **Connections** in some apps) and choose **Add custom connector**.
-2. Give it a name and paste the connector URL.
-3. Press **Connect**. Your server's approval page opens. The owner enters `MCP_AUTH_TOKEN` and presses **Approve & Connect**; a subscriber signs in (if they aren't already) and presses **Approve as &lt;their email&gt;**.
-
-**Gemini**
-
-1. Open **Connectors → Add custom connector**.
-2. Paste the connector URL and approve (passphrase or **Approve as**).
-
-**Other apps** (Muse, ChatGPT, MCP Inspector, ...): add a remote MCP server with the connector URL and OAuth sign-in, then approve the same way. The owner's command-line clients can also skip OAuth and send `Authorization: Bearer <MCP_AUTH_TOKEN>` directly; subscribers always use OAuth.
-
-You can connect as many apps as you like at once. Subscribers can find the connector URL on the home page.
-
-## Setup for AI agents
-
-If you are an AI agent setting this server up for a person, follow these steps in order. The steps marked **(person)** need the person to sign in or click in a web console; ask them to do it and to paste the value into Vercel themselves, or to give it to you only if they want you to set it. Never print, log or commit secret values.
-
-1. **Fork and rename.** Fork the repository into the person's GitHub account, then rename everything [TRADEMARKS.md](TRADEMARKS.md) lists (a license condition). Run the checks:
-
-    ```bash
-    bun install
-    bun run typecheck && bun run test && bunx biome ci . && bun run build
-    ```
-
-2. **Create the Vercel project** (Framework Preset: Next.js, which `vercel.json` sets) with the [Vercel CLI](https://vercel.com/docs/cli):
-
-    ```bash
-    npm i -g vercel
-    vercel login          # (person) approves in the browser
-    vercel link           # create or pick the project
-    ```
-
-3. **Passphrase.** Generate it and store it without echoing it:
-
-    ```bash
-    openssl rand -hex 32 | vercel env add MCP_AUTH_TOKEN production
-    ```
-
-    Tell the person to save the value in their password manager; they type it on the approval page. They can read it back in the Vercel dashboard.
-
-4. **GitHub token (person).** Ask them to create a fine-grained token with the permissions in [step 4](#4-github-token-github_token), then add it:
-
-    ```bash
-    vercel env add GITHUB_TOKEN production    # prompts for the value
-    ```
-
-5. **Optional groups.** Only if the person wants them:
-    - Vercel tools: `vercel env add VERCEL_TOKEN production` (token from [step 5](#5-vercel-token-vercel_token-optional), **person**), and optionally `VERCEL_TEAM_ID`.
-    - Search Console: the Google Cloud steps and the OAuth Playground in [step 6](#6-google-search-console-optional) are **person** steps. Then `vercel env add` `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REFRESH_TOKEN`.
-    - Sentry: `vercel env add SENTRY_DSN production`.
-    - Paid subscriptions: the Clerk, Stripe, GitHub OAuth app and Google client steps in [step 8](#8-clerk-sign-in-and-billing-optional) are **person** steps (prices are theirs to choose). Then `vercel env add` `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `NEXT_PUBLIC_CLERK_SIGN_IN_URL` (`/sign-in`), `NEXT_PUBLIC_CLERK_SIGN_UP_URL` (`/sign-up`) and, only for a feature key other than `paid_plan`, `CLERK_PAID_FEATURE`.
-
-6. **Deploy and check.**
-
-    ```bash
-    vercel env ls                 # names only; confirm what's set
-    vercel deploy --prod
-    curl -s https://<your-domain>/.well-known/oauth-protected-resource
-    ```
-
-    The JSON's `resource` should be `https://<your-domain>/api/mcp`. A `POST` to `/api/mcp` without a token should return **401** with a `WWW-Authenticate` header.
-
-7. **Connect (person).** Give the person the connector URL `https://<your-domain>/api/mcp` (with `/api/mcp`) and the steps in [Connecting a client](#10-connecting-a-client). They enter `MCP_AUTH_TOKEN` on the approval page.
-
-## Environment variable reference
-
-Names only: never commit values. [`.env.example`](.env.example) has the same list to copy.
-
-| Variable                                                        | Required                          | Where it comes from                                                                                     | Notes                                                                                                                                                              |
-| --------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `MCP_AUTH_TOKEN`                                                | Yes                               | You generate it: `openssl rand -hex 32`                                                                 | Owner's approval passphrase and the key that signs every OAuth token (owner and subscribers); also accepted as a raw Bearer token. Changing it signs every app out |
-| `GITHUB_TOKEN`                                                  | Yes, for the owner's GitHub tools | [GitHub fine-grained token](https://github.com/settings/personal-access-tokens/new)                     | Metadata read; Contents read and write; Workflows read and write only for `.github/workflows/*`; Administration read and write only for archiving                  |
-| `VERCEL_TOKEN`                                                  | Optional                          | [Vercel tokens](https://vercel.com/account/tokens)                                                      | Owner only. Scope it to the team the server manages                                                                                                                |
-| `VERCEL_TEAM_ID`                                                | Optional                          | Vercel → Team → Settings → General                                                                      | Starts with `team_`; used when a call names no team                                                                                                                |
-| `GOOGLE_CLIENT_ID`                                              | Optional                          | [Google Cloud → Auth → Clients](https://console.cloud.google.com/auth/clients) (Web application)        | The client that issued `GOOGLE_REFRESH_TOKEN` (owner's Search Console)                                                                                             |
-| `GOOGLE_CLIENT_SECRET`                                          | Optional                          | Same OAuth client                                                                                       |                                                                                                                                                                    |
-| `GOOGLE_REFRESH_TOKEN`                                          | Optional                          | [OAuth 2.0 Playground](https://developers.google.com/oauthplayground) with your own client              | Scope `https://www.googleapis.com/auth/webmasters.readonly`; consent screen must be **In production**                                                              |
-| `COLAB_QUOTA_PROJECT`                                           | Optional                          | Google Cloud project with `colaboratory.googleapis.com` enabled                                         | Owner only; enables the `colab_*` tools                                                                                                                            |
-| `COLAB_CLIENT_ID`, `COLAB_CLIENT_SECRET`, `COLAB_REFRESH_TOKEN` | Optional                          | A separate OAuth client and refresh token with the `https://www.googleapis.com/auth/colaboratory` scope | Override the `GOOGLE_*` values for Colab                                                                                                                           |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`                             | Optional                          | Clerk → Configure → API keys                                                                            | Switches Clerk on (sign-in, billing, subscribers). Built into the pages: redeploy after changing it                                                                |
-| `CLERK_SECRET_KEY`                                              | With the publishable key          | Clerk → Configure → API keys                                                                            | Server-side billing checks and subscribers' connected-account tokens                                                                                               |
-| `CLERK_PAID_FEATURE`                                            | Optional                          | Clerk → Billing → the feature's key                                                                     | Feature that unlocks subscriber access (default `paid_plan`)                                                                                                       |
-| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`                                 | Optional                          | You set it to `/sign-in`                                                                                | This site's sign-in page                                                                                                                                           |
-| `NEXT_PUBLIC_CLERK_SIGN_UP_URL`                                 | Optional                          | You set it to `/sign-up`                                                                                | This site's sign-up page                                                                                                                                           |
-| `SENTRY_DSN`                                                    | Optional                          | [Sentry](https://sentry.io) → Project Settings → Client Keys                                            | Nothing is sent when unset                                                                                                                                         |
-| `SENTRY_ENVIRONMENT`                                            | Optional                          | You choose                                                                                              | Overrides the Sentry environment (defaults to `VERCEL_ENV`)                                                                                                        |
-| `SENTRY_TRACES_SAMPLE_RATE`                                     | Optional                          | You choose                                                                                              | Fraction of requests traced, `0`–`1` (default `1.0`)                                                                                                               |
-
-## Troubleshooting
-
-| What you see                                                                                   | Cause and fix                                                                                                                                                                                                                                            |
-| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "Couldn't finish connecting" or "Needs reconnecting" right after you approve                   | The connector URL is missing `/api/mcp`. Remove the connector and add it again with `https://<your-domain>/api/mcp`.                                                                                                                                     |
-| "Invalid passphrase" on the approval page                                                      | Type `MCP_AUTH_TOKEN` exactly. If you changed it, redeploy first.                                                                                                                                                                                        |
-| Every app was signed out at once                                                               | `MCP_AUTH_TOKEN` changed. Reconnect each app.                                                                                                                                                                                                            |
-| A tool says an environment variable isn't set                                                  | Add it in Vercel and redeploy ([step 9](#9-redeploy)).                                                                                                                                                                                                   |
-| `archive_repository` returns HTTP 403                                                          | Owner: `GITHUB_TOKEN` lacks **Administration: Read and write** on that repository. Subscriber: they aren't an admin of it, or their GitHub connection lacks the `repo` scope.                                                                            |
-| Search Console says Google refused the refresh token                                           | Make a new one ([step 6d](#6-google-search-console-optional)). If it happens weekly, the consent screen is still in **Testing**: publish it.                                                                                                             |
-| Search Console returns 403 for a property                                                      | That Google account can't see it. Check `siteUrl` with `search_console_list_sites`.                                                                                                                                                                      |
-| No sign-in, pricing or account pages; the approval page only asks for the passphrase           | Clerk is off: `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` isn't set for this environment, or it was set after the last build. Set it and redeploy.                                                                                                               |
-| A signed-in subscriber gets no **Approve as** button, or their tools stop working              | Their plan doesn't include the feature. Check that the `paid_plan` feature (or `CLERK_PAID_FEATURE`) is attached to their plan in Clerk Billing, in the same instance (development or production) as the keys. Changes can take up to 5 minutes to show. |
-| A subscriber's GitHub or Search Console tools say the account isn't connected or lacks a scope | They signed up with email, or connected before you added the scope. They connect (or reconnect) GitHub or Google on `/account`. Check the scopes in Clerk's SSO connection settings ([step 8c–d](#8-clerk-sign-in-and-billing-optional)).                |
-| Google shows "Access blocked" or "This app is blocked" to a subscriber                         | `webmasters.readonly` is a sensitive scope and your Google app isn't verified yet: add them as a test user, or finish Google's verification.                                                                                                             |
-| A subscriber's Google connection stops working every 7 days                                    | The Google app is in **Testing**. Publish it and get it verified ([step 8d](#8-clerk-sign-in-and-billing-optional)).                                                                                                                                     |
-| Checkout fails in production                                                                   | Stripe isn't connected to the production Clerk instance (**Billing → Settings → Payment gateway**).                                                                                                                                                      |
+The approval page opens. The owner types `MCP_AUTH_TOKEN` and presses **Approve & Connect**. A subscriber signs in if needed and presses **Approve as &lt;email&gt;**, which appears once their plan includes at least one service. Any number of apps can be connected at once. Connector lists show the site's favicon (`app/icon.svg`, `app/favicon.ico`), so a rebranded copy shows its own icon.
 
 ## Development
 
 ```bash
 bun install
-cp .env.example .env.local   # fill in what you need; leave Clerk empty to run without it
-bun run dev                  # next dev on http://localhost:3000
-bun run build                # next build (what Vercel runs)
-bun run typecheck
-bun run lint                 # Biome: format, lint, organize imports (applies fixes)
+cp .env.example .env.local   # leave Clerk empty to run without it
+bun run dev                  # http://localhost:3000
+bun run build                # what Vercel runs
 bun run test
-bun run test:coverage
+bun run test:coverage        # fails below the thresholds in vitest.config.ts
+bun run typecheck            # app and scripts
+bun run lint                 # Biome: format, lint, organize imports (writes fixes)
 ```
 
-Every pull request runs these GitHub Actions checks:
+Icons come from one geometry: `python3 scripts/generate-icons.py` (needs Pillow) writes `app/icon.svg`, `app/favicon.ico`, `app/apple-icon.png` and `public/icon-*.png`.
 
-| Check              | Workflow        | What it does                                                                                |
-| ------------------ | --------------- | ------------------------------------------------------------------------------------------- |
-| `Unit tests`       | `tests.yml`     | `bun run test`                                                                              |
-| `Coverage`         | `tests.yml`     | `bun run test:coverage`, failing below the thresholds in `vitest.config.ts`                 |
-| `Next.js build`    | `build.yml`     | `bun run build` without Clerk keys, the way a fresh fork deploys                            |
-| `Type check`       | `typecheck.yml` | `tsc --noEmit`                                                                              |
-| `Biome`            | `biome.yml`     | Applies Biome fixes, pushes them back to the PR branch, then fails on anything it can't fix |
-| `Dependency audit` | `audit.yml`     | `bun audit`, failing on high or critical advisories (also runs weekly)                      |
+## CI and the Sentry auto-fix pipeline
 
-### Sentry
+Every pull request runs:
 
-`lib/sentry.ts` initializes `@sentry/node` and every handler in `server/` is wrapped with `withSentry`, which:
+| Check            | Workflow        | What it does                                                                   |
+| ---------------- | --------------- | ------------------------------------------------------------------------------ |
+| Unit tests       | `tests.yml`     | `bun run test`                                                                 |
+| Coverage         | `tests.yml`     | `bun run test:coverage`                                                        |
+| Next.js build    | `build.yml`     | `bun run build` without Clerk keys, like a fresh fork                          |
+| Type check       | `typecheck.yml` | `bun run typecheck`                                                            |
+| Biome            | `biome.yml`     | Applies Biome fixes, pushes them to the PR branch, then fails on anything left |
+| Dependency audit | `audit.yml`     | `bun audit`, failing on high or critical advisories (also weekly)              |
 
-- records each request as a trace (plus an `mcp.tool` span per MCP tool call),
-- reports uncaught exceptions (returning a JSON 500) and failed MCP tool calls, with the tool name as a tag,
-- sends a Sentry log for each failed tool call,
-- flushes before the function returns so nothing is lost when Vercel freezes it.
+**Auto-fix (optional).** New production errors in Sentry become GitHub issues that Claude fixes. To turn it on, install the [Claude GitHub App](https://github.com/apps/claude), tick **Allow GitHub Actions to create and approve pull requests** under **Settings → Actions → General**, and add these repository secrets:
 
-Data collection is fully disabled (headers, cookies, query strings, request and response bodies, MCP inputs and outputs, stack-frame local variables), because requests carry bearer tokens, OAuth codes and commit contents.
+| Secret                    | Purpose                                                                |
+| ------------------------- | ---------------------------------------------------------------------- |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Claude token (`claude setup-token`) for `claude.yml`                   |
+| `SENTRY_READ_TOKEN`       | Read-only Sentry token for polling and context                         |
+| `SENTRY_WRITE_TOKEN`      | Sentry token with **Issue & Event: Read & Write** for resolving issues |
 
-### Optional: Claude auto-fix and Sentry polling (GitHub Actions)
+Optional repository variables: `SENTRY_ORG` and `SENTRY_PROJECT` (the defaults are this deployment's), and `SENTRY_API_URL` (default `https://sentry.io/api/0`).
 
-The auto-fix pipeline turns each new production error in Sentry into a GitHub issue and has Claude fix it. It stays inactive until configured:
+- **`sentry-poll.yml`** runs hourly (with backup slots, since GitHub drops scheduled runs) and 5 minutes after each Production deploy. It opens one issue per unresolved production error, labeled `claude` and `bug` and assigned to the owner, starts `claude.yml` on it, and resolves Sentry issues whose GitHub issue is closed.
+- **`claude.yml`** fixes the issue on `claude/issue-<number>` with verified commits and opens a draft PR, or explains why there is nothing to fix and closes the issue. Besides the poll, a `claude` label starts it only when the account in `OWNER_LOGIN` adds it; anyone else's label is removed. `@claude` comments start follow-ups for the owner, members and collaborators. Without `CLAUDE_CODE_OAUTH_TOKEN` it skips Claude and passes.
+- **`sentry-resolve.yml`** resolves the Sentry issue when its GitHub issue closes, with a note linking the two.
 
-1. Install the [Claude GitHub App](https://github.com/apps/claude) on the repository (the workflow exchanges an OIDC token for its token, so Claude's PRs run the other checks).
-2. In **GitHub → Settings → Actions → General → Workflow permissions**, tick **Allow GitHub Actions to create and approve pull requests**.
-3. Add these repository secrets in **GitHub → Settings → Secrets and variables → Actions**:
+A failed run shows the API error on its summary page. Sentry `401 Invalid token` means the saved token isn't recognized (make a new one); `403` means it lacks a permission.
 
-| Secret                    | Purpose                                                                                     |
-| ------------------------- | ------------------------------------------------------------------------------------------- |
-| `CLAUDE_CODE_OAUTH_TOKEN` | Claude subscription token (`claude setup-token`) for `.github/workflows/claude.yml`         |
-| `SENTRY_READ_TOKEN`       | Read-only Sentry token for polling errors and fetching context                              |
-| `SENTRY_WRITE_TOKEN`      | Separate Sentry token (`Issue & Event: Read & Write`) for resolving or commenting on issues |
+## Troubleshooting
 
-Optional repository variables: `SENTRY_ORG` and `SENTRY_PROJECT` (set them to your own Sentry organization and project; the defaults are this deployment's), and `SENTRY_API_URL` for a Sentry region other than the US or a self-hosted Sentry (default `https://sentry.io/api/0`). When a Sentry or GitHub API call fails, the workflow puts the error on the run's summary page.
-
-How it runs:
-
-- **`sentry-poll.yml`** runs every hour (with backup slots, since GitHub drops scheduled runs) and 5 minutes after each Production deploy. `scripts/sentry-poll.ts` opens one issue per unresolved production error that has no issue yet, labeled `claude` and `bug` and assigned to the owner, and dispatches `claude.yml` for it. It then resolves any Sentry issue whose GitHub issue is closed. Run it by hand from the Actions tab with **Run workflow**.
-- **`claude.yml`** fixes the issue on a `claude/issue-<number>` branch with verified commits and opens a draft pull request that closes it, or comments why there's nothing to fix and closes the issue as not planned. A later job notes the outcome on the Sentry issue. Adding the `claude` label by hand starts it too, but only a label added by the account in `OWNER_LOGIN` counts; if anyone else adds it, the workflow removes it and comments. Commenting `@claude ...` on an issue or PR starts a follow-up run, for the owner, members and collaborators only. Without `CLAUDE_CODE_OAUTH_TOKEN` the workflow skips Claude and passes.
-- **`sentry-resolve.yml`** resolves the Sentry issue as soon as its GitHub issue is closed, whether by Claude's merged fix, by Claude as not a bug, or by hand, and leaves a note on it linking the GitHub issue. Sentry reopens it as a regression if the error comes back. The poll's cleanup catches anything it misses.
-
-If a run fails, its summary page shows the API error. `Sentry API HTTP 401 ... Invalid token` means Sentry doesn't recognize the saved token: make a new one and save it again as `SENTRY_READ_TOKEN` (project and event read) or `SENTRY_WRITE_TOKEN` (issue and event read and write). A 403 means the token is valid but lacks one of those permissions.
+| What you see                                           | Cause and fix                                                                                                                                        |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "Couldn't finish connecting" right after approving     | The connector URL lacks `/api/mcp`. Add it again with the full URL.                                                                                  |
+| "Invalid passphrase"                                   | Type `MCP_AUTH_TOKEN` exactly; redeploy if you just changed it.                                                                                      |
+| Every app signed out at once                           | `MCP_AUTH_TOKEN` changed. Reconnect each app.                                                                                                        |
+| No sign-in, pricing table or connection buttons        | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` isn't set for this environment, or was set after the last build. Set it and redeploy.                            |
+| Signed in, but no **Approve as** button                | The plan includes none of the four features. Check the feature keys and the plan in the same Clerk instance (development or production) as the keys. |
+| A tool says the plan doesn't include a service         | That service's feature isn't on the plan. Plan changes can take up to 5 minutes to show.                                                             |
+| 403 "subscription is not active"                       | The plan ended or includes nothing. Subscribe again on `/pricing`.                                                                                   |
+| "Connect GitHub (or Google) on /connections first"     | The account isn't connected, or was connected without the scope. Connect or reconnect it on `/connections`.                                          |
+| Google shows "Access blocked"                          | The Google app isn't verified for these scopes yet. Add the person as a test user, or finish verification.                                           |
+| A subscriber's Google connection stops every 7 days    | The Google app is in **Testing**. Publish it and get it verified.                                                                                    |
+| Colab returns 403 for a subscriber                     | The Colab API isn't enabled in the project that owns Clerk's Google client.                                                                          |
+| "Vercel tokens aren't set up on this server"           | `DATABASE_URL` or `TOKEN_ENCRYPTION_KEY` is missing, or the key is the wrong length.                                                                 |
+| "The stored Vercel token could not be decrypted"       | `TOKEN_ENCRYPTION_KEY` changed. The subscriber saves the token again.                                                                                |
+| "Vercel refused this token"                            | Copied incompletely, expired or revoked. Make a new token.                                                                                           |
+| `archive_repository` returns 403                       | Owner: `GITHUB_TOKEN` lacks Administration write. Subscriber: not an admin of that repository.                                                       |
+| Owner Search Console: Google refused the refresh token | Make a new one in the Playground. If it happens weekly, publish the consent screen.                                                                  |
+| Checkout fails in production                           | Stripe isn't connected to the production Clerk instance.                                                                                             |
 
 ## License and branding
 
-The code is released under the [LICENSE](LICENSE): the MIT License plus one branding condition. Anyone may use, copy, change and deploy it for free, but the Patmac name, logos, icons and domains (patmac.ca, patmac.org) are not licensed: anyone who deploys or publishes it must rename and rebrand it first, as [TRADEMARKS.md](TRADEMARKS.md) explains.
+[MIT plus a branding condition](LICENSE): anyone may use, change and deploy the code, but the Patmac names, icons and domains (patmac.ca, patmac.org) are not licensed. Rename and rebrand before you deploy or publish a copy, as [TRADEMARKS.md](TRADEMARKS.md) explains.
