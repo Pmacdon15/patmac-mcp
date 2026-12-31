@@ -20,8 +20,15 @@ describe('clerkEnabled', () => {
 		expect((await loadConfig()).clerkEnabled).toBe(false)
 	})
 
-	it('is true when the publishable key is set', async () => {
+	it('is false when only the publishable key is set', async () => {
 		vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'pk_test_abc')
+		vi.stubEnv('CLERK_SECRET_KEY', undefined)
+		expect((await loadConfig()).clerkEnabled).toBe(false)
+	})
+
+	it('is true when both keys are set', async () => {
+		vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'pk_test_abc')
+		vi.stubEnv('CLERK_SECRET_KEY', 'sk_test_abc')
 		expect((await loadConfig()).clerkEnabled).toBe(true)
 	})
 })
