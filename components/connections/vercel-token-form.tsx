@@ -26,7 +26,7 @@ export function VercelTokenForm({ action }: { action: FormAction }) {
 				<li>
 					Create a token at{' '}
 					<a
-						className={textLink}
+						className={`${textLink} wrap-anywhere`}
 						href={VERCEL_TOKENS_URL}
 						rel="noopener"
 						target="_blank"
@@ -40,8 +40,8 @@ export function VercelTokenForm({ action }: { action: FormAction }) {
 					Paste it here. It's checked with Vercel, then encrypted.
 				</li>
 			</ol>
-			<div className="grid gap-3 sm:grid-cols-[1fr_14rem]">
-				<label className="block">
+			<div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_14rem]">
+				<label className="block min-w-0">
 					<span className="font-label text-(--ink-2)">
 						Vercel token
 					</span>
@@ -55,7 +55,7 @@ export function VercelTokenForm({ action }: { action: FormAction }) {
 						type="password"
 					/>
 				</label>
-				<label className="block">
+				<label className="block min-w-0">
 					<span className="font-label text-(--ink-2)">
 						Team ID (optional)
 					</span>
