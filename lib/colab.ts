@@ -316,6 +316,9 @@ export interface ColabContext {
 	accessToken: string
 }
 
+/** Google's per-user Colab quota: the caller can only wait and retry. */
+export class ColabRateLimitError extends Error {}
+
 async function callColabMcp(
 	upstreamTool: string,
 	args: Record<string, unknown>,
@@ -359,6 +362,24 @@ async function callColabMcp(
 			}
 		} catch {
 			// Keep raw text when response is not JSON.
+		}
+		if (response.status === 429) {
+			// Google's per-user quota. The body is an SSE-wrapped tool result.
+			try {
+				const text = parseUpstreamPayload(
+					raw,
+					response.headers.get('content-type') ?? '',
+				)
+					.result?.content?.map((item) => item.text)
+					.filter(Boolean)
+					.join('\n')
+				if (text) detail = text
+			} catch {
+				// Keep the raw detail when the body can't be parsed.
+			}
+			throw new ColabRateLimitError(
+				`Google Colab rate limit reached (HTTP 429): ${detail} Wait a minute, then try again.`,
+			)
 		}
 		let hint = ''
 		if (response.status === 401 || response.status === 403) {
