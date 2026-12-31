@@ -56,6 +56,30 @@ function redirectHost(uri: string): string {
 	}
 }
 
+const KNOWN_CLIENT_HOSTS: Record<string, string> = {
+	'claude.ai': 'Claude',
+	'claude.com': 'Claude',
+	'chatgpt.com': 'ChatGPT',
+	'openai.com': 'ChatGPT',
+	'gemini.google.com': 'Gemini',
+}
+
+/**
+ * A readable app name. Clients rarely send client_name to /authorize and the
+ * client id is an opaque hash, so fall back to the redirect host.
+ */
+function clientDisplayName(params: AuthFormParams): string {
+	if (params.client_name.trim()) return params.client_name.trim()
+	const host = redirectHost(params.redirect_uri).toLowerCase()
+	if (host) {
+		const known = Object.entries(KNOWN_CLIENT_HOSTS).find(
+			([h]) => host === h || host.endsWith(`.${h}`),
+		)
+		return known ? known[1] : host
+	}
+	return params.client_id || 'MCP Client'
+}
+
 /**
  * The approval page grants access with one click, so it must never load
  * inside another site's frame (clickjacking), and its URL holds OAuth state
@@ -158,9 +182,7 @@ function renderApprovalHtml(
 	errorMessage: string | undefined,
 	clerk: ClerkPageContext | undefined,
 ): string {
-	const displayClient = escapeHtml(
-		params.client_name || params.client_id || 'MCP Client',
-	)
+	const displayClient = escapeHtml(clientDisplayName(params))
 	const displayScopes = escapeHtml(params.scope || DEFAULT_SCOPE)
 	const errorBlock = errorMessage
 		? `<div class="error" role="alert">${escapeHtml(errorMessage)}</div>`
@@ -280,7 +302,7 @@ function renderApprovalHtml(
 </head>
 <body>
   <main class="card">
-    <h1>Authorize MCP Access</h1>
+    <h1>${displayClient} wants to connect to Patmac MCP</h1>
     <p><strong>${displayClient}</strong> is requesting access to your Patmac MCP account.</p>
     <div class="meta">
       <div><span class="label-key">Client ID:</span> ${escapeHtml(params.client_id || 'unknown')}</div>

@@ -156,6 +156,26 @@ describe('api/oauth/*', () => {
 	})
 
 	describe('authorize', () => {
+		it('names the app from the redirect host when no client_name is sent', async () => {
+			const { res, state } = createMockRes()
+			await authorizeHandler(
+				createMockReq({
+					method: 'GET',
+					query: {
+						client_id: 'mcp-cd0205d2fd6654712ded44b0',
+						redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+						state: 'xyz',
+						code_challenge: 'abc',
+					},
+				}),
+				res,
+				null,
+			)
+			const body = String(state.body)
+			expect(body).toContain('Claude wants to connect to Patmac MCP')
+			expect(body).not.toContain('<strong>mcp-cd0205')
+		})
+
 		it('renders the approval page on GET and rejects invalid redirect_uri', async () => {
 			const bad = createMockRes()
 			await authorizeHandler(
