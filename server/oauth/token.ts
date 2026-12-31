@@ -116,6 +116,21 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			})
 		}
 
+		// The code belongs to the client it was issued to. client_id is compared
+		// as an opaque string, so legacy `mcp-<hash>` ids and signed `mcp_` ids
+		// both work; a client that sends none is still bound by PKCE.
+		if (
+			body.client_id &&
+			payload.client_id &&
+			body.client_id !== payload.client_id
+		) {
+			return res.status(400).json({
+				error: 'invalid_grant',
+				error_description:
+					'client_id does not match the authorization code.',
+			})
+		}
+
 		// PKCE is required: the authorize endpoint only issues codes that carry
 		// an S256 challenge, so a code without one is refused here too.
 		if (!payload.code_challenge) {

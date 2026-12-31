@@ -1,5 +1,11 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { readRawBody, setCorsHeaders, sha256 } from '../../lib/oauth'
+import {
+	legacyClientId,
+	readRawBody,
+	sanitizeClientName,
+	setCorsHeaders,
+	signClientId,
+} from '../../lib/oauth'
 import { withSentry } from '../../lib/sentry'
 
 interface ClientRegistrationRequest {
@@ -63,10 +69,10 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 		})
 	}
 
-	const clientName =
-		typeof body.client_name === 'string' && body.client_name.trim()
-			? body.client_name.trim()
-			: 'MCP Client'
+	const rawName =
+		typeof body.client_name === 'string' ? body.client_name.trim() : ''
+	const registeredName = sanitizeClientName(rawName)
+	const clientName = registeredName || 'MCP Client'
 
 	const grantTypes = Array.isArray(body.grant_types)
 		? body.grant_types.filter((g): g is string => typeof g === 'string')
@@ -76,10 +82,18 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 		? body.response_types.filter((r): r is string => typeof r === 'string')
 		: ['code']
 
-	const clientHash = sha256(`${clientName}|${redirectUris.join(',')}`)
-		.toString('hex')
-		.slice(0, 24)
-	const clientId = `mcp-${clientHash}`
+	// The server keeps no client store, so the client_id itself carries the
+	// registered name and redirect_uris, signed with the server secret. Without
+	// the secret (or for an oversized registration) it falls back to the older
+	// hash id, which authorize still accepts but can't name.
+	const secret = process.env.MCP_AUTH_TOKEN
+	const clientId =
+		(secret &&
+			signClientId(
+				{ name: registeredName, redirect_uris: redirectUris },
+				secret,
+			)) ||
+		legacyClientId(rawName || 'MCP Client', redirectUris)
 
 	res.setHeader('Cache-Control', 'no-store')
 	return res.status(201).json({
