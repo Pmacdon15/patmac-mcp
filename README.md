@@ -31,7 +31,7 @@ There is one way in, and it is the same for everyone, including whoever deployed
 
 1. **Sign up** on the website. Sign-in is [Clerk](https://clerk.com).
 2. **Get the plan** on `/pricing`. Each service is its own Clerk Billing feature, and the feature key is the service id: `github`, `vercel`, `search_console`, `colab`, `clerk`. Today there is one plan and it includes all five. Prices are set in Clerk and `/pricing` shows them with Clerk's pricing table, so no price lives in this repository.
-3. **Connect your own accounts** on `/connections`: GitHub and Google through Clerk, a Vercel token you paste, and a Clerk Platform API key you paste.
+3. **Connect your own accounts** on `/connections`: GitHub and Google through Clerk, a Vercel token you paste, and, when the Clerk tools are on, a Clerk Platform API key you paste.
 4. **Add the MCP URL** to your AI app and press **Approve as &lt;email&gt;** on the page that opens.
 
 Every tool call runs with the caller's own connected account. The server keeps no GitHub, Google, Vercel or Clerk Platform credentials of its own, and nothing in its environment grants access to a service.
@@ -83,6 +83,8 @@ Check the unused list before deleting anything, and redeploy after a change, sin
 ### Clerk (feature `clerk`)
 
 Sets up your own Clerk applications' keys and production instances without a key ever passing through the chat.
+
+> **Off by default.** The whole Clerk service is behind the `clerk-tools` [feature flag](#feature-flags), which ships off for everyone because Clerk's Platform API keys aren't generally available yet. While it is off, these four tools are neither listed nor callable, the `clerk` Billing feature is ignored, and the Clerk key form and the Clerk tools' mentions on the website are hidden. The Vercel tools, `vercel_env_diff`, `vercel_env_delete_unused` and `vercel_generate_secret` included, don't depend on it.
 
 | Tool                            | What it does                                                                                                                                                                                                                     |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -164,16 +166,16 @@ Everything happens on **`/connections`**, once your plan includes the service.
 - **Stateless tokens.** Codes and tokens are HMAC-signed with `MCP_AUTH_TOKEN`; no session is stored. Access tokens last 1 day, refresh tokens 1 year, and every token carries the Clerk user id it was approved for. Changing `MCP_AUTH_TOKEN` signs out every app.
 - **Clerk middleware.** `proxy.ts` (the Next.js 16 name for middleware) runs Clerk only when it is configured. `/api/mcp` takes bearer tokens and stays out of it.
 
-| Path             | Contents                                                                                                                                                                                                                                                                                                                                                                                      |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app/`           | Pages, `app/api/**` route handlers, `manifest.ts` and the icons (`icon.svg`, `favicon.ico`, `apple-icon.png`)                                                                                                                                                                                                                                                                                 |
-| `components/`    | Header, footer, pricing and connection widgets; site name and URLs in `site-config.ts`                                                                                                                                                                                                                                                                                                        |
-| `server/`        | `mcp.ts` (JSON-RPC, per-user plan checks, tool routing) and `oauth/*.ts`                                                                                                                                                                                                                                                                                                                      |
-| `lib/`           | Tools (`github-repos.ts`, `vercel.ts`, `vercel-secrets.ts`, `search-console.ts`, `colab.ts`, `clerk-platform.ts`), `services.ts` (services, features, scopes), `subscriber.ts` (Billing checks, Clerk tokens), `connections.ts`, `vercel-tokens.ts` (encryption and Neon), `clerk-platform-keys.ts` (Clerk Platform API keys), `clerk-config.ts`, `oauth.ts`, `sentry.ts`, `route-adapter.ts` |
-| `db/migrations/` | `001_vercel_tokens.sql`, `002_clerk_platform_keys.sql`                                                                                                                                                                                                                                                                                                                                        |
-| `scripts/`       | Sentry auto-fix scripts for GitHub Actions, and `generate-icons.py`                                                                                                                                                                                                                                                                                                                           |
-| `public/`        | `icon-192.png`, `icon-512.png`                                                                                                                                                                                                                                                                                                                                                                |
-| `tests/`         | Vitest unit tests                                                                                                                                                                                                                                                                                                                                                                             |
+| Path             | Contents                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app/`           | Pages, `app/api/**` route handlers, `manifest.ts` and the icons (`icon.svg`, `favicon.ico`, `apple-icon.png`)                                                                                                                                                                                                                                                                                                             |
+| `components/`    | Header, footer, pricing and connection widgets; site name and URLs in `site-config.ts`                                                                                                                                                                                                                                                                                                                                    |
+| `server/`        | `mcp.ts` (JSON-RPC, per-user plan checks, tool routing) and `oauth/*.ts`                                                                                                                                                                                                                                                                                                                                                  |
+| `lib/`           | Tools (`github-repos.ts`, `vercel.ts`, `vercel-secrets.ts`, `search-console.ts`, `colab.ts`, `clerk-platform.ts`), `services.ts` (services, features, scopes), `subscriber.ts` (Billing checks, Clerk tokens), `connections.ts`, `vercel-tokens.ts` (encryption and Neon), `clerk-platform-keys.ts` (Clerk Platform API keys), `clerk-config.ts`, `flags.ts` (feature flags), `oauth.ts`, `sentry.ts`, `route-adapter.ts` |
+| `db/migrations/` | `001_vercel_tokens.sql`, `002_clerk_platform_keys.sql`                                                                                                                                                                                                                                                                                                                                                                    |
+| `scripts/`       | Sentry auto-fix scripts for GitHub Actions, and `generate-icons.py`                                                                                                                                                                                                                                                                                                                                                       |
+| `public/`        | `icon-192.png`, `icon-512.png`                                                                                                                                                                                                                                                                                                                                                                                            |
+| `tests/`         | Vitest unit tests                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 ## Self-hosting
 
@@ -217,6 +219,8 @@ Save the value as `MCP_AUTH_TOKEN`. It signs every OAuth code and token the serv
     | `clerk`          | Clerk tools          |
 
 2. One **plan for users** that includes all five. Price, period and trial are yours to choose. You can split services into separate plans later without changing code.
+
+The `clerk` feature does nothing while the `clerk-tools` [feature flag](#feature-flags) is off. Adding it now means the plan is ready when you turn the flag on.
 
 `/pricing` shows the plans with Clerk's `<PricingTable />`, and the **Billing** tab on `/account` lets users change or cancel. The development instance charges through Clerk's test gateway (Stripe test cards).
 
@@ -271,6 +275,27 @@ curl -s https://<your-domain>/.well-known/oauth-protected-resource
 3. Connect GitHub, Google, Vercel and Clerk on `/connections`.
 4. Add the MCP URL to your AI app, as [Connecting a client](#connecting-a-client) describes, and press **Approve as &lt;email&gt;**.
 
+### Feature flags
+
+Flags come from [Vercel Flags](https://vercel.com/docs/flags/vercel-flags) through the [Flags SDK](https://flags-sdk.dev) (`flags` with the `@flags-sdk/vercel` adapter), defined in `lib/flags.ts`. Every flag defaults to off: a flag that doesn't exist yet, a missing OIDC token, a Vercel Flags error or an answer slower than 1.5 seconds all count as off, so nothing turns on by accident.
+
+| Flag          | When it is on                                                                                                                        |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `clerk-tools` | The four Clerk tools, the `clerk` Billing feature, the Clerk key form on `/connections` and the Clerk tools' mentions on the website |
+
+**Credentials.** Deployments on Vercel authenticate with the project's OIDC token, which Vercel provides by itself (`VERCEL_OIDC_TOKEN`), so there is nothing to set and no `FLAGS` SDK key is needed. For local runs, link the folder to the Vercel project and pull its Development variables, which include a short-lived OIDC token:
+
+```bash
+vercel link
+vercel env pull .env.development.local   # loaded by `bun run dev`; leaves .env.local alone
+```
+
+Without that token every flag is off. The pulled token expires after about 12 hours; pull again when the flags stop answering.
+
+**Creating `clerk-tools`.** In the Vercel dashboard, open the project → **Flags** → create a flag named `clerk-tools`, type **Boolean**, off for **Development**, **Preview** and **Production**. The `vercel flags` CLI can do the same (`vercel flags --help` lists its commands). Creating it is optional, since a missing flag counts as off, but with it in place turning the service on is one switch.
+
+**Turning it on later.** Once Clerk's Platform API keys are available, switch `clerk-tools` on in the project's **Flags** page, for one environment first (Preview, say) if you want to try it there. The server reads flags at run time, so no redeploy is needed; an AI app sees the Clerk tools the next time it lists tools (reconnect it if it doesn't refresh). Subscribers also need the `clerk` feature on their plan and a Clerk Platform API key saved on `/connections`. Switching the flag off again hides everything once more; saved keys stay stored until their owners disconnect them.
+
 ## Migrating from the passphrase version
 
 Earlier versions had an owner path: the owner approved apps by typing `MCP_AUTH_TOKEN`, could send it as a raw bearer token, and every tool ran on credentials kept in the server's environment. That path is gone.
@@ -296,7 +321,7 @@ Never commit values. [`.env.example`](.env.example) has the same list in the sam
 | `SENTRY_ENVIRONMENT`                | Sentry  | No                             | Defaults to `VERCEL_ENV`                                                                   |
 | `SENTRY_TRACES_SAMPLE_RATE`         | Sentry  | No                             | `0` to `1`, default `1.0`                                                                  |
 
-Vercel sets `VERCEL_ENV` and `VERCEL_GIT_COMMIT_SHA` itself. The GitHub Actions secrets are in [CI](#ci-and-the-sentry-auto-fix-pipeline). No service credential (GitHub, Vercel, Google or Clerk Platform token) belongs in the environment: each user connects their own.
+Vercel sets `VERCEL_ENV`, `VERCEL_GIT_COMMIT_SHA` and `VERCEL_OIDC_TOKEN` itself; the OIDC token is what the [feature flags](#feature-flags) authenticate with, so there is nothing to set for them (locally, `vercel env pull` writes it). The GitHub Actions secrets are in [CI](#ci-and-the-sentry-auto-fix-pipeline). No service credential (GitHub, Vercel, Google or Clerk Platform token) belongs in the environment: each user connects their own.
 
 ## Connecting a client
 
@@ -326,6 +351,7 @@ Any number of apps can be connected at once. Connector lists show the site's fav
 ```bash
 bun install
 cp .env.example .env.local   # approving an app needs the Clerk keys
+vercel link && vercel env pull .env.development.local   # optional: OIDC token for feature flags
 bun run dev                  # http://localhost:3000
 bun run build                # what Vercel runs
 bun run test
@@ -387,6 +413,7 @@ A failed run shows the API error on its summary page. Sentry `401 Invalid token`
 | "Clerk Platform API keys aren't set up on this server"     | `DATABASE_URL` or `TOKEN_ENCRYPTION_KEY` is missing, or the key is the wrong length.                                                                 |
 | "Clerk refused this key"                                   | Copied incompletely or revoked, or your workspace doesn't have Platform API access yet. Make a new key in your Clerk workspace settings.             |
 | "The stored Clerk Platform API key could not be decrypted" | `TOKEN_ENCRYPTION_KEY` changed. Save the key again on `/connections`.                                                                                |
+| No Clerk tools, Clerk key form or Clerk feature effect     | The `clerk-tools` [feature flag](#feature-flags) is off (the default), missing, or unreadable (locally: no OIDC token, so run `vercel env pull`).    |
 | `archive_repository` returns 403                           | Your GitHub account isn't an admin of that repository.                                                                                               |
 | Checkout fails in production                               | Stripe isn't connected to the production Clerk instance.                                                                                             |
 
