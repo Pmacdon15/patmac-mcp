@@ -276,6 +276,27 @@ describe('createNodeResponse', () => {
 		expect(headers.get('vary')).toBe('Origin, Accept')
 	})
 
+	it('never passes handler-set hop-by-hop headers to the Web Response', async () => {
+		const { res, toResponse } = createNodeResponse()
+		res.setHeader('Content-Length', 999)
+		res.setHeader('Transfer-Encoding', 'chunked')
+		res.setHeader('Connection', 'close')
+		res.setHeader('Keep-Alive', 'timeout=5')
+		res.setHeader('Cache-Control', 'no-store')
+		res.status(200).send('short')
+		const response = toResponse()
+		for (const name of [
+			'content-length',
+			'transfer-encoding',
+			'connection',
+			'keep-alive',
+		]) {
+			expect(response.headers.get(name)).toBeNull()
+		}
+		expect(response.headers.get('cache-control')).toBe('no-store')
+		expect(await response.text()).toBe('short')
+	})
+
 	it('overwrites a header set twice', () => {
 		const { res } = createNodeResponse()
 		res.setHeader('X-Test', 'one')
@@ -360,12 +381,58 @@ describe('runNodeHandler', () => {
 		expect(response.body).toBeNull()
 	})
 
-	it('rejects when the handler throws', async () => {
+	it('answers a JSON 500 when the handler throws before sending', async () => {
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+		const err = new Error('boom')
+		const response = await runNodeHandler(() => {
+			throw err
+		}, new Request('https://example.test/'))
+		expect(response.status).toBe(500)
+		expect(response.headers.get('content-type')).toBe(
+			'application/json; charset=utf-8',
+		)
+		expect(await response.json()).toEqual({
+			error: 'server_error',
+			error_description: 'Internal server error.',
+		})
+		expect(log).toHaveBeenCalledWith('Route handler failed:', err)
+	})
+
+	it('keeps what was sent when the handler throws afterwards', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const response = await runNodeHandler(async (_req, res) => {
+			res.status(200).json({ ok: true })
+			throw new Error('late')
+		}, new Request('https://example.test/'))
+		expect(response.status).toBe(200)
+		expect(await response.json()).toEqual({ ok: true })
+	})
+
+	it('answers a JSON 500 when the request body cannot be read', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {})
+		const handler = vi.fn()
+		const request = new Request('https://example.test/api/mcp', {
+			method: 'POST',
+			body: 'x',
+		})
+		vi.spyOn(request, 'arrayBuffer').mockRejectedValue(new Error('aborted'))
+		const response = await runNodeHandler(handler, request)
+		expect(handler).not.toHaveBeenCalled()
+		expect(response.status).toBe(500)
+	})
+
+	it.each([
+		[
+			'a Next.js digest error',
+			Object.assign(new Error('x'), { digest: 'NEXT_REDIRECT' }),
+		],
+		['a React postpone', { $$typeof: Symbol.for('react.postpone') }],
+	])('rethrows %s untouched', async (_name, signal) => {
 		await expect(
 			runNodeHandler(() => {
-				throw new Error('boom')
+				throw signal
 			}, new Request('https://example.test/')),
-		).rejects.toThrow('boom')
+		).rejects.toBe(signal)
 	})
 })
 
