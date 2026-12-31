@@ -206,6 +206,21 @@ describe('lib/colab', () => {
 		})
 	})
 
+	it('explains upstream timeouts clearly', async () => {
+		vi.mocked(fetch).mockRejectedValueOnce(
+			new DOMException(
+				'The operation was aborted due to timeout',
+				'TimeoutError',
+			),
+		)
+		await expect(
+			callColab('colab_execute_code', {
+				code: 'import time; time.sleep(60)',
+				runtime: 'runtimes/r1',
+			}),
+		).rejects.toThrow(/did not respond within 28s.*executionId/)
+	})
+
 	it('validates colab_execute_code targets and supports both session and runtime', async () => {
 		const fetchMock = vi.mocked(fetch)
 		await expect(
