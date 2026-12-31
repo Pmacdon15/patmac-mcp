@@ -45,7 +45,7 @@ const processors = [
 	},
 	{
 		name: 'Neon',
-		role: 'Postgres database that holds your encrypted Vercel token and Clerk Platform API key, and their details.',
+		role: 'Postgres database that holds your encrypted Vercel token and, if you save one, your Clerk Platform API key, and their details.',
 	},
 	{
 		name: 'Vercel',
@@ -132,11 +132,12 @@ const sections: LegalSection[] = [
 				</li>
 				<li>
 					<strong>Your Clerk Platform API key.</strong> If you paste
-					one, it is encrypted the same way before it is saved, with a
-					label for your Clerk workspace and when you saved it. The
-					Clerk tools use it to read your apps’ keys and copy them
-					straight into your Vercel project; those keys are never
-					shown in the chat or stored by us.
+					one (when the Clerk tools are available), it is encrypted
+					the same way before it is saved, with a label for your Clerk
+					workspace and when you saved it. The Clerk tools use it to
+					read your apps’ keys and copy them straight into your Vercel
+					project; those keys are never shown in the chat or stored by
+					us.
 				</li>
 				<li>
 					<strong>AI app sign-ins.</strong> When you approve your AI

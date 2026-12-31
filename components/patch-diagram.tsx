@@ -1,11 +1,16 @@
-import { SERVICE_IDS, SERVICES } from '@/lib/services'
+import { SERVICES, type ServiceId } from '@/lib/services'
 import { SERVICE_DETAILS } from './service-details'
+import { joinNames } from './service-list'
 
 const OUT_X = 262
 const JACK_X = 452
 const PANEL = { x: 168, y: 96, w: 94, h: 228 }
-const SERVICE_Y = [44, 126, 208, 290, 372]
-const PANEL_Y = [132, 172, 212, 252, 292]
+/** The service jacks spread from SERVICE_TOP to SERVICE_BOTTOM. */
+const SERVICE_TOP = 44
+const SERVICE_BOTTOM = 372
+/** The panel's output sockets sit PANEL_STEP apart around PANEL_MID. */
+const PANEL_MID = 212
+const PANEL_STEP = 40
 const SHORT_NAMES: Record<string, string> = {
 	github: 'GitHub',
 	vercel: 'Vercel',
@@ -59,9 +64,17 @@ function Socket({ x, y, label }: { x: number; y: number; label?: string }) {
 
 /**
  * Fig. 1 on the home page: your AI app patched into the MCP panel, and the
- * panel patched out to the five services, one cable colour each.
+ * panel patched out to each service shown, one cable colour each.
  */
-export function PatchDiagram() {
+export function PatchDiagram({ ids }: { ids: readonly ServiceId[] }) {
+	const last = Math.max(ids.length - 1, 1)
+	const serviceY = ids.map(
+		(_, i) => SERVICE_TOP + ((SERVICE_BOTTOM - SERVICE_TOP) * i) / last,
+	)
+	const panelY = ids.map(
+		(_, i) => PANEL_MID + (i - (ids.length - 1) / 2) * PANEL_STEP,
+	)
+	const names = joinNames(ids.map((id) => SERVICES[id].name))
 	return (
 		<svg
 			aria-labelledby="patch-title patch-desc"
@@ -71,18 +84,16 @@ export function PatchDiagram() {
 		>
 			<title id="patch-title">Signal path</title>
 			<desc id="patch-desc">
-				Your AI app connects to Patmac MCP, which connects to your own
-				GitHub, Vercel, Google Search Console, Google Colab and Clerk
-				accounts.
+				{`Your AI app connects to Patmac MCP, which connects to your own ${names} accounts.`}
 			</desc>
 
 			<Cable
 				color="var(--ink)"
 				d={`M48 210 C 96 300, 140 300, ${PANEL.x} 210`}
 			/>
-			{SERVICE_IDS.map((id, i) => {
-				const y0 = PANEL_Y[i]
-				const y1 = SERVICE_Y[i]
+			{ids.map((id, i) => {
+				const y0 = panelY[i]
+				const y1 = serviceY[i]
 				const sag = Math.max(y0, y1) + 46
 				return (
 					<Cable
@@ -131,7 +142,7 @@ export function PatchDiagram() {
 				stroke="var(--rule)"
 				strokeWidth="3"
 			/>
-			{PANEL_Y.map((y) => (
+			{panelY.map((y) => (
 				<circle
 					cx={OUT_X}
 					cy={y}
@@ -149,12 +160,12 @@ export function PatchDiagram() {
 				r="4"
 			/>
 
-			{SERVICE_IDS.map((id, i) => (
+			{ids.map((id, i) => (
 				<Socket
 					key={id}
 					label={SHORT_NAMES[id] ?? SERVICES[id].name}
 					x={JACK_X}
-					y={SERVICE_Y[i]}
+					y={serviceY[i]}
 				/>
 			))}
 		</svg>
