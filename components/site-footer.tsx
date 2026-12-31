@@ -26,6 +26,12 @@ export function SiteFooter() {
 					<Link className={link} href={CONNECTIONS_PATH}>
 						Connections
 					</Link>
+					<Link className={link} href="/privacy">
+						Privacy
+					</Link>
+					<Link className={link} href="/tos">
+						Terms
+					</Link>
 					<a className={link} href={REPO_URL} rel="noopener">
 						Source on GitHub
 					</a>
