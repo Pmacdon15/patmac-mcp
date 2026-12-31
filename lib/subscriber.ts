@@ -1,27 +1,45 @@
 import type { ClerkClient } from '@clerk/backend'
-import { PAID_FEATURE } from './clerk-config'
+import {
+	hasAnyFeature,
+	noFeatures,
+	SERVICE_IDS,
+	SERVICES,
+	type ServiceFeatures,
+} from './services'
+
+export { hasAnyFeature } from './services'
 
 /*
  * Paying subscribers sign in with Clerk and pay through Clerk Billing. They
  * never use the owner's credentials: their tools run with the GitHub and
- * Google accounts they connected to Clerk, and every request re-checks that
- * their plan still carries the paid feature.
+ * Google accounts they connected to Clerk (and the Vercel token they saved),
+ * and every request re-checks which services their plan unlocks. Each
+ * service is locked behind its own Clerk Billing feature.
  */
 
 /** What the Clerk session says about the person on the approval page. */
 export interface ClerkApproval {
 	userId: string
 	email: string | null
-	hasPaidFeature: boolean
+	features: ServiceFeatures
 }
 
 export type SubscriberProvider = 'github' | 'google'
 
+/** How long a plan that unlocks something is trusted before re-checking. */
 const CACHE_TTL_MS = 5 * 60 * 1000
+/**
+ * A plan that unlocks nothing is re-checked sooner, so someone who has just
+ * subscribed isn't refused for five minutes because of an earlier check.
+ */
+const EMPTY_CACHE_TTL_MS = 30 * 1000
 
 let client: ClerkClient | null = null
 let clientKey = ''
-const featureCache = new Map<string, { value: boolean; expiresAt: number }>()
+const featureCache = new Map<
+	string,
+	{ value: ServiceFeatures; expiresAt: number }
+>()
 
 /** Forgets cached subscription checks and the Clerk client (used by tests). */
 export function resetSubscriberCache(): void {
@@ -30,11 +48,14 @@ export function resetSubscriberCache(): void {
 	clientKey = ''
 }
 
-async function clerkClient(): Promise<ClerkClient | null> {
+/**
+ * The Clerk backend client, or null when CLERK_SECRET_KEY is not set. Loaded
+ * on first use so the owner path never touches Clerk.
+ */
+export async function getClerkClient(): Promise<ClerkClient | null> {
 	const secretKey = process.env.CLERK_SECRET_KEY?.trim()
 	if (!secretKey) return null
 	if (!client || clientKey !== secretKey) {
-		// Loaded on first use so the owner path never touches Clerk.
 		const { createClerkClient } = await import('@clerk/backend')
 		client = createClerkClient({ secretKey })
 		clientKey = secretKey
@@ -86,50 +107,60 @@ function planHasFeature(item: SubscriptionItemLike, wanted: string): boolean {
 }
 
 /**
- * True when the user's Clerk Billing subscription has a current item whose
- * plan includes the paid feature. Fails closed: no secret key, no
- * subscription or any Clerk error means no access. Answers are cached per
- * user for five minutes; errors are not cached.
+ * Which services the user's Clerk Billing subscription unlocks: a service is
+ * unlocked when a current subscription item's plan includes its feature
+ * (matched by slug, or by name as a slug). Fails closed: no secret key, no
+ * subscription or any Clerk error means nothing is unlocked. Answers are
+ * cached per user (five minutes, or 30 seconds when nothing is unlocked);
+ * errors are not cached.
  */
-export async function userHasPaidFeature(
+export async function getSubscriberFeatures(
 	userId: string,
 	now = Date.now(),
-): Promise<boolean> {
-	if (!userId) return false
+): Promise<ServiceFeatures> {
+	if (!userId) return noFeatures()
 	const cached = featureCache.get(userId)
-	if (cached && cached.expiresAt > now) return cached.value
+	if (cached && cached.expiresAt > now) return { ...cached.value }
 
-	const clerk = await clerkClient()
-	if (!clerk) return false
+	const clerk = await getClerkClient()
+	if (!clerk) return noFeatures()
 
-	let value: boolean
+	const value = noFeatures()
 	try {
 		const subscription =
 			await clerk.billing.getUserBillingSubscription(userId)
-		value = (subscription?.subscriptionItems ?? []).some(
-			(item) =>
-				itemIsCurrent(item, now) && planHasFeature(item, PAID_FEATURE),
+		const current = (subscription?.subscriptionItems ?? []).filter((item) =>
+			itemIsCurrent(item, now),
 		)
+		for (const id of SERVICE_IDS) {
+			value[id] = current.some((item) =>
+				planHasFeature(item, SERVICES[id].feature),
+			)
+		}
 	} catch (err) {
-		if (errorStatus(err) !== 404) return false
-		value = false
+		if (errorStatus(err) !== 404) return noFeatures()
 	}
 
-	featureCache.set(userId, { value, expiresAt: now + CACHE_TTL_MS })
-	return value
+	featureCache.set(userId, {
+		value,
+		expiresAt:
+			now + (hasAnyFeature(value) ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS),
+	})
+	return { ...value }
 }
 
 /**
  * The OAuth access token Clerk holds for the user's connected GitHub or
- * Google account, or null when there is none (or it lacks every one of
- * `requiredScopes`, when given). Other Clerk errors are thrown.
+ * Google account, or null when there is none. With `requiredScopes`, a token
+ * whose scopes Clerk lists must include every one of them. Other Clerk
+ * errors are thrown.
  */
 export async function getSubscriberOauthToken(
 	userId: string,
 	provider: SubscriberProvider,
 	requiredScopes?: readonly string[],
 ): Promise<string | null> {
-	const clerk = await clerkClient()
+	const clerk = await getClerkClient()
 	if (!clerk) return null
 
 	let tokens: Array<{ token: string; scopes?: string[] }>
@@ -147,10 +178,11 @@ export async function getSubscriberOauthToken(
 
 	for (const entry of tokens) {
 		if (!entry?.token) continue
+		const scopes = entry.scopes
 		if (
 			requiredScopes &&
-			Array.isArray(entry.scopes) &&
-			!entry.scopes.some((s) => requiredScopes.includes(s))
+			Array.isArray(scopes) &&
+			!requiredScopes.every((s) => scopes.includes(s))
 		) {
 			continue
 		}

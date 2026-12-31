@@ -8,7 +8,8 @@ import {
 	verifyToken,
 } from '../../lib/oauth'
 import { withSentry } from '../../lib/sentry'
-import { userHasPaidFeature } from '../../lib/subscriber'
+import { hasAnyFeature } from '../../lib/services'
+import { getSubscriberFeatures } from '../../lib/subscriber'
 
 const ACCESS_TOKEN_TTL_SECONDS = 86400 // 1 day
 const REFRESH_TOKEN_TTL_SECONDS = 31536000 // 1 year
@@ -208,8 +209,11 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 				error_description: 'Invalid or expired refresh_token.',
 			})
 		}
-		// A subscriber keeps access only while the subscription is current.
-		if (claims.sub && !(await userHasPaidFeature(claims.sub))) {
+		// A subscriber keeps access only while the plan unlocks a service.
+		if (
+			claims.sub &&
+			!hasAnyFeature(await getSubscriberFeatures(claims.sub))
+		) {
 			return res.status(400).json({
 				error: 'invalid_grant',
 				error_description: INACTIVE_SUBSCRIPTION,

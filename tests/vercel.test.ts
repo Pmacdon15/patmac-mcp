@@ -322,4 +322,43 @@ describe('lib/vercel', () => {
 		expect(logs.truncated).toBe(true)
 		expect(logs.logs).toContain('log line 149')
 	})
+
+	it("uses a subscriber's token and saved team, never the owner's env", async () => {
+		delete process.env.VERCEL_TOKEN
+		const fetchMock = vi.mocked(fetch)
+		fetchMock
+			.mockResolvedValueOnce(makeFetchResponse({ projects: [] }))
+			.mockResolvedValueOnce(makeFetchResponse({ projects: [] }))
+			.mockResolvedValueOnce(makeFetchResponse({ projects: [] }))
+			.mockResolvedValueOnce(
+				makeFetchResponse('bad sub_token_value here', { status: 400 }),
+			)
+
+		const creds = { token: 'sub_token_value', teamId: 'team_sub' }
+		await handleVercelTool('vercel_list_projects', {}, creds)
+		await handleVercelTool(
+			'vercel_list_projects',
+			{ teamId: 'team_other' },
+			creds,
+		)
+		await handleVercelTool(
+			'vercel_list_projects',
+			{},
+			{ token: 'sub_token_value', teamId: null },
+		)
+		await expect(
+			handleVercelTool('vercel_list_projects', {}, creds),
+		).rejects.toThrow('Vercel API HTTP 400: bad [REDACTED] here')
+
+		const teams = fetchMock.mock.calls.map(([url]) =>
+			new URL(String(url)).searchParams.get('teamId'),
+		)
+		expect(teams).toEqual(['team_sub', 'team_other', null, 'team_sub'])
+		for (const [, init] of fetchMock.mock.calls) {
+			expect(
+				(init?.headers as Record<string, string> | undefined)
+					?.Authorization,
+			).toBe('Bearer sub_token_value')
+		}
+	})
 })

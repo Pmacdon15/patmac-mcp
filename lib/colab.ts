@@ -13,12 +13,16 @@
  *
  * The refresh token must include the https://www.googleapis.com/auth/colaboratory
  * scope, and colaboratory.googleapis.com must be enabled on COLAB_QUOTA_PROJECT.
+ *
+ * Subscribers pass their own Google access token (from the Google account they
+ * connected to Clerk) as `accessToken`. Their calls never use the owner's
+ * refresh token or send the owner's COLAB_QUOTA_PROJECT.
  */
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 const COLAB_MCP_URL = 'https://colaboratory.googleapis.com/mcp'
 const COLAB_SCOPE = 'https://www.googleapis.com/auth/colaboratory'
-const USER_AGENT = 'github-signed-commit-mcp/1.1.0'
+const USER_AGENT = 'patmac-mcp/1.1.0'
 // Stay just under vercel.json's maxDuration (30s) so timed-out calls return a
 // clean MCP error instead of hitting a hard platform kill.
 const REQUEST_TIMEOUT_MS = 28_000
@@ -422,11 +426,21 @@ function unwrapToolResult(result: UpstreamRpcResponse['result']): unknown {
 	return result
 }
 
+/** Whose Google account a call uses: a subscriber's token, or the owner's. */
+export interface ColabContext {
+	/** A subscriber's Google OAuth access token. Leave out for the owner. */
+	accessToken?: string
+}
+
 async function callColabMcp(
 	upstreamTool: string,
 	args: Record<string, unknown>,
+	ctx: ColabContext = {},
 ): Promise<unknown> {
-	const { quotaProject, token } = await colabAccessToken()
+	const subscriberToken = ctx.accessToken
+	const { quotaProject, token } = subscriberToken
+		? { quotaProject: undefined, token: subscriberToken }
+		: await colabAccessToken()
 	const response = await fetch(COLAB_MCP_URL, {
 		body: JSON.stringify({
 			id: 1,
@@ -442,7 +456,7 @@ async function callColabMcp(
 			Authorization: `Bearer ${token}`,
 			'Content-Type': 'application/json',
 			'User-Agent': USER_AGENT,
-			'x-goog-user-project': quotaProject,
+			...(quotaProject ? { 'x-goog-user-project': quotaProject } : {}),
 		},
 		method: 'POST',
 		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -450,7 +464,7 @@ async function callColabMcp(
 
 	const raw = await response.text()
 	if (!response.ok) {
-		if (response.status === 401) cachedAccess = null
+		if (response.status === 401 && !subscriberToken) cachedAccess = null
 		let detail = raw.trim() || response.statusText
 		try {
 			const parsed = JSON.parse(raw) as {
@@ -462,10 +476,15 @@ async function callColabMcp(
 		} catch {
 			// Keep raw text when response is not JSON.
 		}
-		const hint =
-			response.status === 403
-				? ` Check that colaboratory.googleapis.com is enabled on ${quotaProject} and the refresh token includes ${COLAB_SCOPE}.`
-				: ''
+		let hint = ''
+		if (
+			subscriberToken &&
+			(response.status === 401 || response.status === 403)
+		) {
+			hint = ` Your connected Google account may not allow Colab access. Reconnect Google and allow ${COLAB_SCOPE}.`
+		} else if (response.status === 403) {
+			hint = ` Check that colaboratory.googleapis.com is enabled on ${quotaProject} and the refresh token includes ${COLAB_SCOPE}.`
+		}
 		throw new Error(
 			`Google Colab MCP HTTP ${response.status}: ${detail}.${hint}`,
 		)
@@ -488,50 +507,55 @@ async function callColabMcp(
 export async function handleColabTool(
 	toolName: string,
 	args: Record<string, unknown>,
+	ctx: ColabContext = {},
 ): Promise<unknown> {
+	const callColab = (
+		upstreamTool: string,
+		upstreamArgs: Record<string, unknown>,
+	) => callColabMcp(upstreamTool, upstreamArgs, ctx)
 	switch (toolName) {
 		case 'colab_get_subscription':
-			return callColabMcp('get_subscription', {})
+			return callColab('get_subscription', {})
 
 		case 'colab_list_runtime_specs':
-			return callColabMcp('list_runtime_specs', {})
+			return callColab('list_runtime_specs', {})
 
 		case 'colab_list_runtimes':
-			return callColabMcp('list_runtimes', {})
+			return callColab('list_runtimes', {})
 
 		case 'colab_get_runtime':
-			return callColabMcp('get_runtime', {
+			return callColab('get_runtime', {
 				name: requireString(args.runtime, 'runtime'),
 			})
 
 		case 'colab_create_runtime': {
 			const requestId = optionalString(args.requestId, 'requestId', 128)
-			return callColabMcp('create_runtime', {
+			return callColab('create_runtime', {
 				...(requestId ? { requestId } : {}),
 				runtime: requireObject(args.runtime, 'runtime'),
 			})
 		}
 
 		case 'colab_delete_runtime':
-			return callColabMcp('delete_runtime', {
+			return callColab('delete_runtime', {
 				name: requireString(args.runtime, 'runtime'),
 			})
 
 		case 'colab_list_sessions':
-			return callColabMcp('list_sessions', {
+			return callColab('list_sessions', {
 				parent: requireString(args.runtime, 'runtime'),
 			})
 
 		case 'colab_create_session': {
 			const sessionId = optionalString(args.sessionId, 'sessionId', 256)
-			return callColabMcp('create_session', {
+			return callColab('create_session', {
 				parent: requireString(args.runtime, 'runtime'),
 				...(sessionId ? { sessionId } : {}),
 			})
 		}
 
 		case 'colab_delete_session':
-			return callColabMcp('delete_session', {
+			return callColab('delete_session', {
 				name: requireString(args.session, 'session'),
 			})
 
@@ -554,7 +578,7 @@ export async function handleColabTool(
 				'executionId',
 				128,
 			)
-			return callColabMcp('execute_code', {
+			return callColab('execute_code', {
 				code,
 				...(executionId ? { executionId } : {}),
 				...(hasSession

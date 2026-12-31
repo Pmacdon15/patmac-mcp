@@ -26,19 +26,9 @@ describe('clerkEnabled', () => {
 	})
 })
 
-describe('PAID_FEATURE', () => {
-	it('defaults to paid_plan when unset', async () => {
-		vi.stubEnv('CLERK_PAID_FEATURE', undefined)
-		expect((await loadConfig()).PAID_FEATURE).toBe('paid_plan')
-	})
-
-	it('defaults to paid_plan when blank', async () => {
-		vi.stubEnv('CLERK_PAID_FEATURE', '  ')
-		expect((await loadConfig()).PAID_FEATURE).toBe('paid_plan')
-	})
-
-	it('uses CLERK_PAID_FEATURE, trimmed', async () => {
-		vi.stubEnv('CLERK_PAID_FEATURE', ' pro_access ')
-		expect((await loadConfig()).PAID_FEATURE).toBe('pro_access')
+describe('exports', () => {
+	it('no longer exports a single paid feature (features are per service)', async () => {
+		const config = (await loadConfig()) as Record<string, unknown>
+		expect(Object.keys(config)).toEqual(['clerkEnabled'])
 	})
 })

@@ -10,6 +10,7 @@ import {
 	verifyToken,
 } from '../../lib/oauth'
 import { withSentry } from '../../lib/sentry'
+import { hasAnyFeature, SERVICE_IDS, SERVICES } from '../../lib/services'
 import type { ClerkApproval } from '../../lib/subscriber'
 
 const AUTH_CODE_TTL_SECONDS = 600 // 10 minutes
@@ -115,6 +116,12 @@ function hiddenOAuthFields(params: AuthFormParams): string {
       <input type="hidden" name="client_name" value="${escapeHtml(params.client_name)}" />`
 }
 
+function unlockedServices(approval: ClerkApproval): string {
+	return SERVICE_IDS.filter((id) => approval.features[id])
+		.map((id) => SERVICES[id].name)
+		.join(', ')
+}
+
 function renderSubscriberSection(
 	params: AuthFormParams,
 	clerk: ClerkPageContext,
@@ -127,7 +134,7 @@ function renderSubscriberSection(
     </section>`
 	}
 	const who = escapeHtml(approval.email || 'your account')
-	if (!approval.hasPaidFeature || !clerk.approvalToken) {
+	if (!hasAnyFeature(approval.features) || !clerk.approvalToken) {
 		return `<section class="subscriber">
       <p>You're signed in as <strong>${who}</strong>, but this account doesn't have an active Patmac MCP subscription yet.</p>
       <a class="button" href="/pricing">See plans and subscribe</a>
@@ -139,7 +146,7 @@ function renderSubscriberSection(
       <input type="hidden" name="approval_token" value="${escapeHtml(clerk.approvalToken)}" />
       <button type="submit">Approve as ${who}</button>
       </form>
-      <p class="note">Tools run with the GitHub and Google accounts you connected to your Patmac MCP account.</p>
+      <p class="note">Your plan includes ${escapeHtml(unlockedServices(approval))}. Tools run with the accounts you connect on <a href="/connections">your Connections page</a>.</p>
     </section>`
 }
 
@@ -162,7 +169,7 @@ function renderApprovalHtml(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Authorize GitHub Signed Commit MCP</title>
+  <title>Authorize Patmac MCP</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -282,6 +289,7 @@ function renderApprovalHtml(
     .button:hover { background: var(--accent-hover); }
     .subscriber { margin-bottom: 1rem; }
     .note { margin: 0.75rem 0 0; font-size: 0.82rem; }
+    .note a { color: var(--accent); }
     details.owner {
       border-top: 1px solid var(--border);
       padding-top: 0.75rem;
@@ -297,7 +305,7 @@ function renderApprovalHtml(
 <body>
   <main class="card">
     <h1>Authorize MCP Access</h1>
-    <p><strong>${displayClient}</strong> is requesting access to your GitHub Signed Commit MCP server.</p>
+    <p><strong>${displayClient}</strong> is requesting access to your Patmac MCP server.</p>
     <div class="meta">
       <div><span class="label-key">Client ID:</span> ${escapeHtml(params.client_id || 'unknown')}</div>
       <div><span class="label-key">Sends you back to:</span> ${escapeHtml(redirectHost(params.redirect_uri) || 'unknown')}</div>
@@ -342,7 +350,9 @@ function clerkPageContext(
 ): ClerkPageContext | undefined {
 	if (approval === undefined) return undefined
 	const signInUrl = `/sign-in?redirect_url=${encodeURIComponent(authorizeUrl(req, params))}`
-	if (!approval?.hasPaidFeature) return { approval, signInUrl }
+	if (!approval || !hasAnyFeature(approval.features)) {
+		return { approval, signInUrl }
+	}
 	const approvalToken = signToken(
 		{
 			typ: 'approval',
@@ -397,7 +407,7 @@ function subscriberApprovalError(
 	if (approval === null) {
 		return 'You are signed out. Sign in again to approve this connection.'
 	}
-	if (!approval.hasPaidFeature) {
+	if (!hasAnyFeature(approval.features)) {
 		return 'This account does not have an active Patmac MCP subscription.'
 	}
 	const payload = verifyToken<ApprovalTokenPayload>(

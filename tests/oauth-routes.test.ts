@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { base64UrlEncode, signToken, verifyToken } from '../lib/oauth'
-import { type ClerkApproval, userHasPaidFeature } from '../lib/subscriber'
+import { type ClerkApproval, getSubscriberFeatures } from '../lib/subscriber'
 import authorizationServerHandler from '../server/oauth/authorization-server'
 import authorizeHandler from '../server/oauth/authorize'
 import protectedResourceHandler from '../server/oauth/protected-resource'
@@ -10,11 +10,23 @@ import tokenHandler from '../server/oauth/token'
 import { createMockReq, createMockRes } from './helpers'
 
 vi.mock('../lib/subscriber', () => ({
-	userHasPaidFeature: vi.fn(),
+	getSubscriberFeatures: vi.fn(),
 	getSubscriberOauthToken: vi.fn(),
 }))
 
 const AUTH_SECRET = 'test-mcp-auth-token'
+const ALL_FEATURES = {
+	github: true,
+	vercel: true,
+	search_console: true,
+	colab: true,
+}
+const NO_FEATURES = {
+	github: false,
+	vercel: false,
+	search_console: false,
+	colab: false,
+}
 const BASE_HEADERS = {
 	'x-forwarded-proto': 'https',
 	'x-forwarded-host': 'gh-mcp.patmac.ca',
@@ -469,16 +481,16 @@ describe('api/oauth/*', () => {
 		const paying: ClerkApproval = {
 			userId: 'user_paid',
 			email: 'sub<x>@example.com',
-			hasPaidFeature: true,
+			features: ALL_FEATURES,
 		}
 		const unpaid: ClerkApproval = {
 			userId: 'user_free',
 			email: 'free@example.com',
-			hasPaidFeature: false,
+			features: NO_FEATURES,
 		}
 
 		beforeEach(() => {
-			vi.mocked(userHasPaidFeature).mockResolvedValue(true)
+			vi.mocked(getSubscriberFeatures).mockResolvedValue(ALL_FEATURES)
 		})
 
 		async function getPage(approval: ClerkApproval | null | undefined) {
@@ -594,6 +606,25 @@ describe('api/oauth/*', () => {
 
 			const noEmail = await getPage({ ...paying, email: null })
 			expect(String(noEmail.body)).toContain('Approve as your account')
+			expect(html).toContain(
+				'Your plan includes GitHub, Vercel, Google Search Console, Google Colab.',
+			)
+			expect(html).toContain('href="/connections"')
+		})
+
+		it('lets a subscriber with any one service approve, and names it', async () => {
+			const vercelOnly = {
+				...paying,
+				features: { ...NO_FEATURES, vercel: true },
+			}
+			const page = await getPage(vercelOnly)
+			const html = String(page.body)
+			expect(html).toContain('Your plan includes Vercel.')
+			const res = await postForm(
+				{ ...oauthParams, approval_token: approvalTokenFrom(html) },
+				vercelOnly,
+			)
+			expect(res.statusCode).toBe(302)
 		})
 
 		it('issues a subscriber code for a valid approval and the live session', async () => {
@@ -640,7 +671,7 @@ describe('api/oauth/*', () => {
 				},
 				{
 					form: { ...oauthParams, approval_token: approvalToken() },
-					approval: { ...paying, hasPaidFeature: false },
+					approval: { ...paying, features: NO_FEATURES },
 					message: 'active Patmac MCP subscription',
 				},
 				{
@@ -815,7 +846,7 @@ describe('api/oauth/*', () => {
 
 			const refreshed = await refresh(body.refresh_token)
 			expect(refreshed.statusCode).toBe(200)
-			expect(userHasPaidFeature).toHaveBeenCalledWith('user_paid')
+			expect(getSubscriberFeatures).toHaveBeenCalledWith('user_paid')
 			expect(
 				verifyToken(
 					(refreshed.body as { access_token: string }).access_token,
@@ -830,7 +861,7 @@ describe('api/oauth/*', () => {
 				subscriberCode({ sub: 'user_paid', role: 'subscriber' }),
 			)
 			const { refresh_token } = res.body as { refresh_token: string }
-			vi.mocked(userHasPaidFeature).mockResolvedValue(false)
+			vi.mocked(getSubscriberFeatures).mockResolvedValue(NO_FEATURES)
 			const refused = await refresh(refresh_token)
 			expect(refused.statusCode).toBe(400)
 			expect(refused.body).toEqual({
@@ -850,7 +881,7 @@ describe('api/oauth/*', () => {
 			expect(access?.sub).toBeUndefined()
 			expect(access?.role).toBeUndefined()
 			expect((await refresh(body.refresh_token)).statusCode).toBe(200)
-			expect(userHasPaidFeature).not.toHaveBeenCalled()
+			expect(getSubscriberFeatures).not.toHaveBeenCalled()
 		})
 
 		it('refuses subscriber grants that name no user', async () => {
@@ -874,7 +905,7 @@ describe('api/oauth/*', () => {
 			const refused = await refresh(badRefresh)
 			expect(refused.statusCode).toBe(400)
 			expect(refused.body).toMatchObject({ error: 'invalid_grant' })
-			expect(userHasPaidFeature).not.toHaveBeenCalled()
+			expect(getSubscriberFeatures).not.toHaveBeenCalled()
 		})
 	})
 })

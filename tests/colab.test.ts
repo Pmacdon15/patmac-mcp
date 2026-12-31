@@ -432,4 +432,49 @@ describe('lib/colab', () => {
 			/Unknown Colab tool/,
 		)
 	})
+
+	it('runs with a subscriber access token: no owner env, no quota project', async () => {
+		delete process.env.GOOGLE_CLIENT_ID
+		delete process.env.GOOGLE_REFRESH_TOKEN
+		delete process.env.COLAB_QUOTA_PROJECT
+		vi.mocked(fetch).mockResolvedValueOnce(mcpJsonResult({ tier: 'pro' }))
+		await expect(
+			handleColabTool(
+				'colab_get_subscription',
+				{},
+				{
+					accessToken: 'ya29.subscriber',
+				},
+			),
+		).resolves.toEqual({ tier: 'pro' })
+		expect(fetch).toHaveBeenCalledTimes(1)
+		const headers = callInit(0).headers as Record<string, string>
+		expect(headers.Authorization).toBe('Bearer ya29.subscriber')
+		expect('x-goog-user-project' in headers).toBe(false)
+	})
+
+	it("explains a subscriber's refused Google token without owner hints", async () => {
+		for (const status of [401, 403]) {
+			vi.mocked(fetch).mockResolvedValueOnce(
+				makeFetchResponse({ error: { message: 'denied' } }, { status }),
+			)
+			const err = await handleColabTool(
+				'colab_list_runtimes',
+				{},
+				{ accessToken: 'ya29.subscriber' },
+			).catch((e: Error) => e)
+			expect(String(err)).toContain(`HTTP ${status}: denied`)
+			expect(String(err)).toContain('Your connected Google account')
+			expect(String(err)).not.toContain('mcp-servers-for-pmacdon15')
+		}
+		// The owner's cached token is untouched by a subscriber's 401.
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(tokenResponse())
+			.mockResolvedValueOnce(mcpJsonResult([]))
+		await handleColabTool('colab_list_runtimes', {})
+		const ownerHeaders = callInit(3).headers as Record<string, string>
+		expect(ownerHeaders['x-goog-user-project']).toBe(
+			'mcp-servers-for-pmacdon15',
+		)
+	})
 })

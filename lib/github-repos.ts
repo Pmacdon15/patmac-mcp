@@ -1,5 +1,5 @@
 const GITHUB_API_URL = 'https://api.github.com'
-const USER_AGENT = 'github-signed-commit-mcp/1.1.0'
+const USER_AGENT = 'patmac-mcp/1.1.0'
 
 interface RepoState {
 	full_name: string

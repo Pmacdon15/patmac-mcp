@@ -67,3 +67,16 @@ export const SERVICES: Record<ServiceId, ServiceInfo> = {
 		scopes: [COLAB_SCOPE],
 	},
 }
+
+/** Which services a subscriber's plan unlocks, keyed by service id. */
+export type ServiceFeatures = Record<ServiceId, boolean>
+
+/** A features record with every service locked. */
+export function noFeatures(): ServiceFeatures {
+	return { github: false, vercel: false, search_console: false, colab: false }
+}
+
+/** True when at least one service is unlocked. */
+export function hasAnyFeature(features: ServiceFeatures): boolean {
+	return SERVICE_IDS.some((id) => features[id] === true)
+}

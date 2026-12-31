@@ -13,21 +13,36 @@ import {
 } from '../lib/oauth'
 import {
 	handleSearchConsoleTool,
-	SEARCH_CONSOLE_SCOPES,
 	SEARCH_CONSOLE_TOOL_NAMES,
 	SEARCH_CONSOLE_TOOLS,
 } from '../lib/search-console'
 import { captureError, Sentry, withSentry } from '../lib/sentry'
-import { getSubscriberOauthToken, userHasPaidFeature } from '../lib/subscriber'
+import {
+	COLAB_SCOPE,
+	GITHUB_SCOPES,
+	hasAnyFeature,
+	noFeatures,
+	SEARCH_CONSOLE_SCOPE,
+	SERVICE_IDS,
+	SERVICES,
+	type ServiceFeatures,
+	type ServiceId,
+} from '../lib/services'
+import {
+	getSubscriberFeatures,
+	getSubscriberOauthToken,
+} from '../lib/subscriber'
 import {
 	handleVercelTool,
 	VERCEL_TOOL_NAMES,
 	VERCEL_TOOLS,
 } from '../lib/vercel'
+import { getVercelTokenForUser } from '../lib/vercel-tokens'
 
 const GITHUB_GRAPHQL_URL = 'https://api.github.com/graphql'
 const MCP_PROTOCOL_VERSION = '2025-03-26'
-const SERVER_NAME = 'github-signed-commit-mcp'
+const SERVER_NAME = 'patmac-mcp'
+const SERVER_TITLE = 'Patmac MCP'
 const SERVER_VERSION = '1.1.0'
 
 interface JsonRpcRequest {
@@ -201,25 +216,54 @@ const TOOLS = [
 ] as const
 
 /**
- * Subscribers get the GitHub and Search Console tools, run with their own
- * connected accounts. Vercel and Colab act on the owner's accounts, so they
- * stay owner-only: not listed, and refused as unknown tools.
+ * Subscribers' tools are locked per service: each service's tools need that
+ * service's Clerk Billing feature, and run with the subscriber's own
+ * accounts (GitHub and Google through Clerk, Vercel through the token they
+ * saved). Descriptions are reworded so they never mention the owner's
+ * credentials.
  */
 function forSubscribers(text: string): string {
 	return text
 		.replace(/GITHUB_TOKEN/g, 'your connected GitHub account')
 		.replace(/the owner's Google account/g, 'your connected Google account')
+		.replace(/the owner's /g, 'your ')
+		.replace(
+			/defaults to VERCEL_TEAM_ID env var/g,
+			'defaults to the team saved with your Vercel token',
+		)
 }
 
-const SUBSCRIBER_TOOLS = [
-	...GITHUB_TOOLS,
-	...GITHUB_REPO_TOOLS,
-	...SEARCH_CONSOLE_TOOLS,
-].map((tool) => ({ ...tool, description: forSubscribers(tool.description) }))
+type Tool = (typeof TOOLS)[number]
 
-const SUBSCRIBER_TOOL_NAMES: ReadonlySet<string> = new Set(
-	SUBSCRIBER_TOOLS.map((t) => t.name),
+function rewordTool(tool: Tool): Tool {
+	return JSON.parse(forSubscribers(JSON.stringify(tool))) as Tool
+}
+
+const SERVICE_TOOLS: Record<ServiceId, readonly Tool[]> = {
+	github: [...GITHUB_TOOLS, ...GITHUB_REPO_TOOLS],
+	vercel: VERCEL_TOOLS,
+	search_console: SEARCH_CONSOLE_TOOLS,
+	colab: COLAB_TOOLS,
+}
+
+const SUBSCRIBER_TOOLS: Record<ServiceId, Tool[]> = {
+	github: SERVICE_TOOLS.github.map(rewordTool),
+	vercel: SERVICE_TOOLS.vercel.map(rewordTool),
+	search_console: SERVICE_TOOLS.search_console.map(rewordTool),
+	colab: SERVICE_TOOLS.colab.map(rewordTool),
+}
+
+const TOOL_SERVICE: ReadonlyMap<string, ServiceId> = new Map(
+	SERVICE_IDS.flatMap((service) =>
+		SERVICE_TOOLS[service].map((tool) => [tool.name, service] as const),
+	),
 )
+
+function subscriberTools(features: ServiceFeatures): Tool[] {
+	return SERVICE_IDS.flatMap((service) =>
+		features[service] ? SUBSCRIBER_TOOLS[service] : [],
+	)
+}
 
 const INACTIVE_SUBSCRIPTION = 'Your Patmac MCP subscription is not active.'
 
@@ -228,6 +272,8 @@ type Principal = { kind: 'owner' } | { kind: 'subscriber'; userId: string }
 interface RequestContext {
 	principal: Principal
 	baseUrl: string
+	/** Services the subscriber's plan unlocks (subscribers only). */
+	features?: ServiceFeatures
 }
 
 type AuthResult =
@@ -621,7 +667,21 @@ async function handleRpcMessage(
 				},
 				serverInfo: {
 					name: SERVER_NAME,
+					title: SERVER_TITLE,
 					version: SERVER_VERSION,
+					websiteUrl: ctx.baseUrl,
+					icons: [
+						{
+							src: `${ctx.baseUrl}/icon.svg`,
+							mimeType: 'image/svg+xml',
+							sizes: ['any'],
+						},
+						{
+							src: `${ctx.baseUrl}/icon-512.png`,
+							mimeType: 'image/png',
+							sizes: ['512x512'],
+						},
+					],
 				},
 			})
 		}
@@ -637,7 +697,9 @@ async function handleRpcMessage(
 		case 'tools/list': {
 			return jsonRpcResult(id, {
 				tools:
-					ctx.principal.kind === 'owner' ? TOOLS : SUBSCRIBER_TOOLS,
+					ctx.principal.kind === 'owner'
+						? TOOLS
+						: subscriberTools(ctx.features ?? noFeatures()),
 			})
 		}
 
@@ -664,6 +726,7 @@ async function handleRpcMessage(
 								args,
 								ctx.principal.userId,
 								ctx.baseUrl,
+								ctx.features ?? noFeatures(),
 							),
 			)
 		}
@@ -756,10 +819,15 @@ function toolFailure(
 	return jsonRpcResult(id, toolTextResult(message, true))
 }
 
+function connectFirst(service: ServiceId, baseUrl: string): string {
+	return `Connect ${SERVICES[service].name} on ${baseUrl}/connections first.`
+}
+
 /**
- * Tool calls for a paying subscriber. Every call runs with the GitHub or
- * Google account the subscriber connected to Clerk, and never falls back to
- * the owner's environment credentials.
+ * Tool calls for a paying subscriber. Each tool needs its service's feature
+ * in the subscriber's plan, and runs with the account the subscriber
+ * connected for that service. Never falls back to the owner's environment
+ * credentials.
  */
 async function callSubscriberTool(
 	id: string | number | null,
@@ -767,26 +835,34 @@ async function callSubscriberTool(
 	args: Record<string, unknown>,
 	userId: string,
 	baseUrl: string,
+	features: ServiceFeatures,
 ): Promise<JsonRpcResponse> {
-	if (!SUBSCRIBER_TOOL_NAMES.has(toolName)) {
+	const service = TOOL_SERVICE.get(toolName)
+	if (!service) {
 		return jsonRpcError(id, -32602, `Unknown tool: ${toolName}`)
 	}
+	if (!features[service]) {
+		return jsonRpcResult(
+			id,
+			toolTextResult(
+				`Your Patmac MCP plan doesn't include ${SERVICES[service].name}. Add it at ${baseUrl}/pricing, then try again.`,
+				true,
+			),
+		)
+	}
 
-	const accountUrl = `${baseUrl}/account`
+	const connectionsUrl = `${baseUrl}/connections`
 	try {
-		if (SEARCH_CONSOLE_TOOL_NAMES.has(toolName)) {
+		if (service === 'search_console') {
 			const accessToken = await getSubscriberOauthToken(
 				userId,
 				'google',
-				SEARCH_CONSOLE_SCOPES,
+				[SEARCH_CONSOLE_SCOPE],
 			)
 			if (!accessToken) {
 				return jsonRpcResult(
 					id,
-					toolTextResult(
-						`No Google account with Search Console access is connected. Connect Google (allowing the Search Console scope) at ${accountUrl}, then try again.`,
-						true,
-					),
+					toolTextResult(connectFirst(service, baseUrl), true),
 				)
 			}
 			const result = await handleSearchConsoleTool(toolName, args, {
@@ -795,14 +871,45 @@ async function callSubscriberTool(
 			return jsonRpcResult(id, toolTextResult(result))
 		}
 
-		const githubToken = await getSubscriberOauthToken(userId, 'github')
+		if (service === 'colab') {
+			const accessToken = await getSubscriberOauthToken(
+				userId,
+				'google',
+				[COLAB_SCOPE],
+			)
+			if (!accessToken) {
+				return jsonRpcResult(
+					id,
+					toolTextResult(connectFirst(service, baseUrl), true),
+				)
+			}
+			const result = await handleColabTool(toolName, args, {
+				accessToken,
+			})
+			return jsonRpcResult(id, toolTextResult(result))
+		}
+
+		if (service === 'vercel') {
+			const credentials = await getVercelTokenForUser(userId)
+			if (!credentials) {
+				return jsonRpcResult(
+					id,
+					toolTextResult(connectFirst(service, baseUrl), true),
+				)
+			}
+			const result = await handleVercelTool(toolName, args, credentials)
+			return jsonRpcResult(id, toolTextResult(result))
+		}
+
+		const githubToken = await getSubscriberOauthToken(
+			userId,
+			'github',
+			GITHUB_SCOPES,
+		)
 		if (!githubToken) {
 			return jsonRpcResult(
 				id,
-				toolTextResult(
-					`No GitHub account is connected. Connect GitHub at ${accountUrl}, then try again.`,
-					true,
-				),
+				toolTextResult(connectFirst(service, baseUrl), true),
 			)
 		}
 
@@ -829,7 +936,7 @@ async function callSubscriberTool(
 	} catch (err) {
 		const message =
 			err instanceof GithubPermissionError
-				? `GitHub GraphQL error: ${err.githubMessages}. Your connected GitHub account can't do this on that repository. Check it has access (reconnect GitHub at ${accountUrl} if needed), then retry.`
+				? `GitHub GraphQL error: ${err.githubMessages}. Your connected GitHub account can't do this on that repository. Check it has access (reconnect GitHub at ${connectionsUrl} if needed), then retry.`
 				: undefined
 		return toolFailure(id, toolName, err, message)
 	}
@@ -900,11 +1007,12 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 	}
 
 	// A subscriber's token outlives a cancelled plan, so every request
-	// re-checks the subscription (cached for a few minutes per user).
-	if (
-		auth.principal.kind === 'subscriber' &&
-		!(await userHasPaidFeature(auth.principal.userId))
-	) {
+	// re-checks which services the plan unlocks (cached per user).
+	const features =
+		auth.principal.kind === 'subscriber'
+			? await getSubscriberFeatures(auth.principal.userId)
+			: undefined
+	if (features && !hasAnyFeature(features)) {
 		res.setHeader(
 			'WWW-Authenticate',
 			`${baseChallenge}, error="insufficient_scope", error_description="${INACTIVE_SUBSCRIPTION}"`,
@@ -920,7 +1028,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			)
 	}
 
-	const ctx: RequestContext = { principal: auth.principal, baseUrl }
+	const ctx: RequestContext = { principal: auth.principal, baseUrl, features }
 
 	let body: unknown
 	try {

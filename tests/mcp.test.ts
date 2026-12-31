@@ -1,13 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signToken } from '../lib/oauth'
-import { SEARCH_CONSOLE_SCOPES } from '../lib/search-console'
-import { getSubscriberOauthToken, userHasPaidFeature } from '../lib/subscriber'
+import {
+	COLAB_SCOPE,
+	GITHUB_SCOPES,
+	SEARCH_CONSOLE_SCOPE,
+} from '../lib/services'
+import {
+	getSubscriberFeatures,
+	getSubscriberOauthToken,
+} from '../lib/subscriber'
+import { getVercelTokenForUser } from '../lib/vercel-tokens'
 import mcpHandler from '../server/mcp'
 import { createMockReq, createMockRes, makeFetchResponse } from './helpers'
 
 vi.mock('../lib/subscriber', () => ({
-	userHasPaidFeature: vi.fn(),
+	getSubscriberFeatures: vi.fn(),
 	getSubscriberOauthToken: vi.fn(),
+}))
+
+vi.mock('../lib/vercel-tokens', () => ({
+	getVercelTokenForUser: vi.fn(),
 }))
 
 const AUTH_SECRET = 'static-mcp-secret'
@@ -119,7 +131,25 @@ describe('api/mcp', () => {
 		expect(oauthRes.state.body).toMatchObject({
 			jsonrpc: '2.0',
 			id: 2,
-			result: { serverInfo: { name: 'github-signed-commit-mcp' } },
+			result: {
+				serverInfo: {
+					name: 'patmac-mcp',
+					title: 'Patmac MCP',
+					websiteUrl: 'https://gh-mcp.patmac.ca',
+					icons: [
+						{
+							src: 'https://gh-mcp.patmac.ca/icon.svg',
+							mimeType: 'image/svg+xml',
+							sizes: ['any'],
+						},
+						{
+							src: 'https://gh-mcp.patmac.ca/icon-512.png',
+							mimeType: 'image/png',
+							sizes: ['512x512'],
+						},
+					],
+				},
+			},
 		})
 	})
 
@@ -609,16 +639,30 @@ describe('api/mcp', () => {
 describe('api/mcp for subscribers', () => {
 	const originalEnv = { ...process.env }
 	const USER = 'user_paid'
-	const SUBSCRIBER_TOOLS = [
+	const GITHUB_TOOL_NAMES = [
 		'commit_signed_files',
 		'get_branch_head',
 		'archive_repository',
 		'unarchive_repository',
+	]
+	const SEARCH_CONSOLE_TOOL_NAMES = [
 		'search_console_list_sites',
 		'search_console_search_analytics',
 		'search_console_inspect_url',
 		'search_console_list_sitemaps',
 	]
+	const ALL = {
+		github: true,
+		vercel: true,
+		search_console: true,
+		colab: true,
+	}
+	const NONE = {
+		github: false,
+		vercel: false,
+		search_console: false,
+		colab: false,
+	}
 
 	function subscriberToken(claims: Record<string, unknown> = {}) {
 		return signToken(
@@ -683,11 +727,18 @@ describe('api/mcp for subscribers', () => {
 		process.env.GOOGLE_CLIENT_SECRET = 'owner-secret'
 		process.env.GOOGLE_REFRESH_TOKEN = 'owner-refresh'
 		vi.stubGlobal('fetch', vi.fn())
-		vi.mocked(userHasPaidFeature).mockResolvedValue(true)
+		process.env.VERCEL_TOKEN = 'owner_vercel_token'
+		process.env.VERCEL_TEAM_ID = 'team_owner'
+		process.env.COLAB_QUOTA_PROJECT = 'owner-quota-project'
+		vi.mocked(getSubscriberFeatures).mockResolvedValue({ ...ALL })
 		vi.mocked(getSubscriberOauthToken).mockImplementation(
 			async (_userId, provider) =>
 				provider === 'github' ? 'gho_subscriber' : 'ya29.subscriber',
 		)
+		vi.mocked(getVercelTokenForUser).mockResolvedValue({
+			token: 'sub_vercel_token',
+			teamId: 'team_sub',
+		})
 	})
 
 	afterEach(() => {
@@ -695,37 +746,100 @@ describe('api/mcp for subscribers', () => {
 		vi.unstubAllGlobals()
 	})
 
-	it('lists only the subscriber tools, worded for their own accounts', async () => {
-		const res = await call({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
-		expect(res.statusCode).toBe(200)
-		const tools = (
-			res.body as {
-				result: { tools: Array<{ name: string; description: string }> }
+	function listedTools(body: unknown) {
+		return (
+			body as {
+				result: {
+					tools: Array<{ name: string; description: string }>
+				}
 			}
 		).result.tools
-		expect(tools.map((t) => t.name).sort()).toEqual(
-			[...SUBSCRIBER_TOOLS].sort(),
-		)
-		for (const tool of tools) {
-			expect(tool.description).not.toContain('GITHUB_TOKEN')
-			expect(tool.description).not.toContain("owner's Google account")
+	}
+
+	it('lists every service for a plan with all four, worded for their own accounts', async () => {
+		const res = await call({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+		expect(res.statusCode).toBe(200)
+		const tools = listedTools(res.body)
+		const names = tools.map((t) => t.name)
+		for (const name of [
+			...GITHUB_TOOL_NAMES,
+			...SEARCH_CONSOLE_TOOL_NAMES,
+			'vercel_list_projects',
+			'colab_get_subscription',
+		]) {
+			expect(names).toContain(name)
 		}
-		expect(userHasPaidFeature).toHaveBeenCalledWith(USER)
+		for (const tool of tools) {
+			const text = JSON.stringify(tool)
+			expect(text).not.toContain('GITHUB_TOKEN')
+			expect(text).not.toContain('VERCEL_TEAM_ID')
+			expect(text).not.toContain("owner's")
+		}
+		expect(JSON.stringify(tools)).toContain(
+			'defaults to the team saved with your Vercel token',
+		)
+		expect(getSubscriberFeatures).toHaveBeenCalledWith(USER)
 	})
 
-	it('refuses owner-only Vercel and Colab tools as unknown', async () => {
-		for (const name of ['vercel_list_projects', 'colab_get_subscription']) {
-			const res = await call(toolCall(name))
-			expect(res.body).toMatchObject({
-				error: { code: -32602, message: `Unknown tool: ${name}` },
-			})
+	it("lists only the tools of the services in the subscriber's plan", async () => {
+		vi.mocked(getSubscriberFeatures).mockResolvedValue({
+			...NONE,
+			github: true,
+		})
+		const github = listedTools(
+			(await call({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).body,
+		)
+		expect(github.map((t) => t.name).sort()).toEqual(
+			[...GITHUB_TOOL_NAMES].sort(),
+		)
+
+		vi.mocked(getSubscriberFeatures).mockResolvedValue({
+			...NONE,
+			search_console: true,
+			colab: true,
+		})
+		const google = listedTools(
+			(await call({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).body,
+		).map((t) => t.name)
+		expect(google).toEqual(
+			expect.arrayContaining([
+				...SEARCH_CONSOLE_TOOL_NAMES,
+				'colab_execute_code',
+			]),
+		)
+		expect(google.some((n) => n.startsWith('vercel_'))).toBe(false)
+		expect(google).not.toContain('get_branch_head')
+	})
+
+	it('refuses tools of services the plan lacks, pointing to pricing', async () => {
+		vi.mocked(getSubscriberFeatures).mockResolvedValue({
+			...NONE,
+			github: true,
+		})
+		for (const [name, service] of [
+			['vercel_list_projects', 'Vercel'],
+			['colab_get_subscription', 'Google Colab'],
+			['search_console_list_sites', 'Google Search Console'],
+		]) {
+			const result = toolText((await call(toolCall(name))).body)
+			expect(result.isError).toBe(true)
+			expect(result.text).toContain(`doesn't include ${service}`)
+			expect(result.text).toContain('https://gh-mcp.patmac.ca/pricing')
 		}
 		expect(fetch).not.toHaveBeenCalled()
 		expect(getSubscriberOauthToken).not.toHaveBeenCalled()
+		expect(getVercelTokenForUser).not.toHaveBeenCalled()
+	})
+
+	it('refuses unknown tools', async () => {
+		const res = await call(toolCall('no_such_tool'))
+		expect(res.body).toMatchObject({
+			error: { code: -32602, message: 'Unknown tool: no_such_tool' },
+		})
 	})
 
 	it('returns 403 insufficient_scope when the subscription is not active', async () => {
-		vi.mocked(userHasPaidFeature).mockResolvedValue(false)
+		vi.mocked(getSubscriberFeatures).mockResolvedValue({ ...NONE })
 		const res = await call({ jsonrpc: '2.0', id: 1, method: 'ping' })
 		expect(res.statusCode).toBe(403)
 		expect(String(res.headers['www-authenticate'])).toContain(
@@ -760,7 +874,7 @@ describe('api/mcp for subscribers', () => {
 				'error="invalid_token"',
 			)
 		}
-		expect(userHasPaidFeature).not.toHaveBeenCalled()
+		expect(getSubscriberFeatures).not.toHaveBeenCalled()
 	})
 
 	it('treats a token with a subject but no role as a subscriber', async () => {
@@ -770,7 +884,7 @@ describe('api/mcp for subscribers', () => {
 		)
 		const tools = (res.body as { result: { tools: unknown[] } }).result
 			.tools
-		expect(tools).toHaveLength(SUBSCRIBER_TOOLS.length)
+		expect(tools.length).toBeGreaterThan(GITHUB_TOOL_NAMES.length)
 	})
 
 	it("runs get_branch_head with the subscriber's GitHub token, never GITHUB_TOKEN", async () => {
@@ -800,7 +914,11 @@ describe('api/mcp for subscribers', () => {
 		)
 		expect(toolText(res.body)).toMatchObject({ isError: false })
 		expect(toolText(res.body).text).toContain('abc123')
-		expect(getSubscriberOauthToken).toHaveBeenCalledWith(USER, 'github')
+		expect(getSubscriberOauthToken).toHaveBeenCalledWith(
+			USER,
+			'github',
+			GITHUB_SCOPES,
+		)
 		const init = vi.mocked(fetch).mock.calls[0][1] ?? {}
 		expect((init.headers as Record<string, string>).Authorization).toBe(
 			'Bearer gho_subscriber',
@@ -874,7 +992,7 @@ describe('api/mcp for subscribers', () => {
 		expect(result.isError).toBe(true)
 		expect(result.text).toContain('Resource not accessible by integration')
 		expect(result.text).toContain('Your connected GitHub account')
-		expect(result.text).toContain('https://gh-mcp.patmac.ca/account')
+		expect(result.text).toContain('https://gh-mcp.patmac.ca/connections')
 		expect(result.text).not.toContain('GITHUB_TOKEN')
 	})
 
@@ -892,11 +1010,9 @@ describe('api/mcp for subscribers', () => {
 		const res = await call(toolCall('search_console_list_sites'))
 		expect(toolText(res.body)).toMatchObject({ isError: false })
 		expect(toolText(res.body).text).toContain('sc-domain:sub.example')
-		expect(getSubscriberOauthToken).toHaveBeenCalledWith(
-			USER,
-			'google',
-			SEARCH_CONSOLE_SCOPES,
-		)
+		expect(getSubscriberOauthToken).toHaveBeenCalledWith(USER, 'google', [
+			SEARCH_CONSOLE_SCOPE,
+		])
 		expect(fetch).toHaveBeenCalledTimes(1)
 		const [url, init] = vi.mocked(fetch).mock.calls[0]
 		expect(String(url)).toContain('searchconsole.googleapis.com')
@@ -908,30 +1024,93 @@ describe('api/mcp for subscribers', () => {
 
 	it('asks the subscriber to connect accounts that are missing', async () => {
 		vi.mocked(getSubscriberOauthToken).mockResolvedValue(null)
+		vi.mocked(getVercelTokenForUser).mockResolvedValue(null)
 
-		const github = toolText(
-			(
-				await call(
-					toolCall('get_branch_head', {
-						owner: 'o',
-						repo: 'r',
-						branch: 'main',
-					}),
-				)
-			).body,
-		)
-		expect(github.isError).toBe(true)
-		expect(github.text).toContain('No GitHub account is connected')
-		expect(github.text).toContain('https://gh-mcp.patmac.ca/account')
-
-		const google = toolText(
-			(await call(toolCall('search_console_list_sites'))).body,
-		)
-		expect(google.isError).toBe(true)
-		expect(google.text).toContain('Search Console')
-		expect(google.text).toContain('https://gh-mcp.patmac.ca/account')
-
+		for (const [name, args, service] of [
+			[
+				'get_branch_head',
+				{ owner: 'o', repo: 'r', branch: 'main' },
+				'GitHub',
+			],
+			['search_console_list_sites', {}, 'Google Search Console'],
+			['colab_list_runtimes', {}, 'Google Colab'],
+			['vercel_list_projects', {}, 'Vercel'],
+		] as const) {
+			const result = toolText((await call(toolCall(name, args))).body)
+			expect(result).toEqual({
+				isError: true,
+				text: `Connect ${service} on https://gh-mcp.patmac.ca/connections first.`,
+			})
+		}
 		expect(fetch).not.toHaveBeenCalled()
+	})
+
+	it("runs Colab tools with the subscriber's Google token and no owner quota project", async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(
+			makeFetchResponse({
+				jsonrpc: '2.0',
+				id: 1,
+				result: {
+					content: [{ type: 'text', text: '{"tier":"free"}' }],
+				},
+			}),
+		)
+		const res = await call(toolCall('colab_get_subscription'))
+		expect(toolText(res.body)).toEqual({
+			isError: false,
+			text: JSON.stringify({ tier: 'free' }, null, 2),
+		})
+		expect(getSubscriberOauthToken).toHaveBeenCalledWith(USER, 'google', [
+			COLAB_SCOPE,
+		])
+		expect(fetch).toHaveBeenCalledTimes(1)
+		const [url, init] = vi.mocked(fetch).mock.calls[0]
+		expect(String(url)).toBe('https://colaboratory.googleapis.com/mcp')
+		const headers = init?.headers as Record<string, string>
+		expect(headers.Authorization).toBe('Bearer ya29.subscriber')
+		expect(headers['x-goog-user-project']).toBeUndefined()
+	})
+
+	it("runs Vercel tools with the subscriber's saved token and team, never the owner's", async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(
+			makeFetchResponse({ projects: [{ id: 'prj_1', name: 'mine' }] }),
+		)
+		const res = await call(toolCall('vercel_list_projects'))
+		expect(toolText(res.body).isError).toBe(false)
+		expect(toolText(res.body).text).toContain('prj_1')
+		expect(getVercelTokenForUser).toHaveBeenCalledWith(USER)
+		const [url, init] = vi.mocked(fetch).mock.calls[0]
+		expect(new URL(String(url)).searchParams.get('teamId')).toBe('team_sub')
+		expect(
+			(init?.headers as Record<string, string> | undefined)
+				?.Authorization,
+		).toBe('Bearer sub_vercel_token')
+
+		vi.mocked(getVercelTokenForUser).mockResolvedValue({
+			token: 'sub_vercel_token',
+			teamId: null,
+		})
+		vi.mocked(fetch).mockResolvedValueOnce(
+			makeFetchResponse({ projects: [] }),
+		)
+		await call(toolCall('vercel_list_projects'))
+		const [personalUrl] = vi.mocked(fetch).mock.calls[1]
+		expect(new URL(String(personalUrl)).searchParams.has('teamId')).toBe(
+			false,
+		)
+	})
+
+	it('reports a server without Vercel token storage as a tool error', async () => {
+		vi.mocked(getVercelTokenForUser).mockRejectedValue(
+			new Error("Vercel tokens aren't set up on this server."),
+		)
+		const result = toolText(
+			(await call(toolCall('vercel_list_projects'))).body,
+		)
+		expect(result).toEqual({
+			isError: true,
+			text: "Vercel tokens aren't set up on this server.",
+		})
 	})
 
 	it('unarchives a repository with the subscriber token', async () => {
@@ -981,6 +1160,6 @@ describe('api/mcp for subscribers', () => {
 		])
 		expect(res.statusCode).toBe(200)
 		expect(res.body).toHaveLength(2)
-		expect(userHasPaidFeature).toHaveBeenCalledTimes(1)
+		expect(getSubscriberFeatures).toHaveBeenCalledTimes(1)
 	})
 })

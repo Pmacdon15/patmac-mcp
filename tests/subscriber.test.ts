@@ -11,9 +11,11 @@ vi.mock('@clerk/backend', () => ({
 }))
 
 import {
+	getClerkClient,
+	getSubscriberFeatures,
 	getSubscriberOauthToken,
+	hasAnyFeature,
 	resetSubscriberCache,
-	userHasPaidFeature,
 } from '../lib/subscriber'
 
 const NOW = 1_800_000_000_000
@@ -51,22 +53,46 @@ describe('lib/subscriber', () => {
 		process.env = { ...originalEnv }
 	})
 
-	describe('userHasPaidFeature', () => {
-		it('is false without CLERK_SECRET_KEY or a user id, and calls nothing', async () => {
+	const NONE = {
+		github: false,
+		vercel: false,
+		search_console: false,
+		colab: false,
+	}
+	const ALL = {
+		github: true,
+		vercel: true,
+		search_console: true,
+		colab: true,
+	}
+	const ALL_FEATURES = [
+		{ slug: 'github' },
+		{ slug: 'vercel' },
+		{ slug: 'search_console' },
+		{ slug: 'colab' },
+	]
+
+	describe('getSubscriberFeatures', () => {
+		it('unlocks nothing without CLERK_SECRET_KEY or a user id, and calls nothing', async () => {
 			delete process.env.CLERK_SECRET_KEY
-			expect(await userHasPaidFeature('user_1', NOW)).toBe(false)
-			expect(await userHasPaidFeature('', NOW)).toBe(false)
+			expect(await getSubscriberFeatures('user_1', NOW)).toEqual(NONE)
+			expect(await getSubscriberFeatures('', NOW)).toEqual(NONE)
 			expect(clerkMock.createClerkClient).not.toHaveBeenCalled()
 		})
 
-		it('is true for an active item whose plan has the paid feature slug', async () => {
+		it('unlocks each service whose feature slug a current plan has', async () => {
 			clerkMock.getUserBillingSubscription.mockResolvedValue({
 				subscriptionItems: [
 					item('active', [{ slug: 'other', name: 'Other' }]),
-					item('active', [{ slug: 'paid_plan', name: 'Whatever' }]),
+					item('active', [{ slug: 'github', name: 'Whatever' }]),
+					item('active', [{ slug: 'colab' }]),
 				],
 			})
-			expect(await userHasPaidFeature('user_1', NOW)).toBe(true)
+			expect(await getSubscriberFeatures('user_1', NOW)).toEqual({
+				...NONE,
+				github: true,
+				colab: true,
+			})
 			expect(clerkMock.createClerkClient).toHaveBeenCalledWith({
 				secretKey: 'sk_test_123',
 			})
@@ -75,42 +101,58 @@ describe('lib/subscriber', () => {
 			)
 		})
 
+		it('unlocks all four when one plan holds every feature', async () => {
+			clerkMock.getUserBillingSubscription.mockResolvedValue({
+				subscriptionItems: [item('active', ALL_FEATURES)],
+			})
+			expect(await getSubscriberFeatures('user_1', NOW)).toEqual(ALL)
+		})
+
 		it('matches a feature by its name as a slug', async () => {
 			clerkMock.getUserBillingSubscription.mockResolvedValue({
 				subscriptionItems: [
-					item('active', [{ slug: 'x', name: 'Paid  Plan' }]),
+					item('active', [
+						{ slug: 'x', name: 'Search  Console' },
+						{ name: ' Vercel ' },
+					]),
 				],
 			})
-			expect(await userHasPaidFeature('user_1', NOW)).toBe(true)
+			expect(await getSubscriberFeatures('user_1', NOW)).toEqual({
+				...NONE,
+				search_console: true,
+				vercel: true,
+			})
 		})
 
 		it('keeps a canceled plan until its period ends', async () => {
 			clerkMock.getUserBillingSubscription.mockResolvedValueOnce({
 				subscriptionItems: [
-					item('canceled', [{ slug: 'paid_plan' }], NOW + 1000),
+					item('canceled', [{ slug: 'github' }], NOW + 1000),
 				],
 			})
-			expect(await userHasPaidFeature('user_a', NOW)).toBe(true)
+			expect((await getSubscriberFeatures('user_a', NOW)).github).toBe(
+				true,
+			)
 
 			clerkMock.getUserBillingSubscription.mockResolvedValueOnce({
 				subscriptionItems: [
-					item('canceled', [{ slug: 'paid_plan' }], NOW - 1000),
+					item('canceled', [{ slug: 'github' }], NOW - 1000),
 				],
 			})
-			expect(await userHasPaidFeature('user_b', NOW)).toBe(false)
+			expect(await getSubscriberFeatures('user_b', NOW)).toEqual(NONE)
 
 			clerkMock.getUserBillingSubscription.mockResolvedValueOnce({
 				subscriptionItems: [
-					item('canceled', [{ slug: 'paid_plan' }], null),
+					item('canceled', [{ slug: 'github' }], null),
 				],
 			})
-			expect(await userHasPaidFeature('user_c', NOW)).toBe(false)
+			expect(await getSubscriberFeatures('user_c', NOW)).toEqual(NONE)
 		})
 
-		it('is false for past_due items, plans without the feature, or no plan', async () => {
+		it('unlocks nothing for past_due items, plans without features, or no plan', async () => {
 			clerkMock.getUserBillingSubscription.mockResolvedValueOnce({
 				subscriptionItems: [
-					item('past_due', [{ slug: 'paid_plan' }]),
+					item('past_due', ALL_FEATURES),
 					item('active', [{ slug: 'free' }]),
 					{ status: 'active', periodEnd: null, plan: null },
 					{
@@ -120,41 +162,67 @@ describe('lib/subscriber', () => {
 					},
 				],
 			})
-			expect(await userHasPaidFeature('user_1', NOW)).toBe(false)
+			expect(await getSubscriberFeatures('user_1', NOW)).toEqual(NONE)
 
 			clerkMock.getUserBillingSubscription.mockResolvedValueOnce({})
-			expect(await userHasPaidFeature('user_2', NOW)).toBe(false)
+			expect(await getSubscriberFeatures('user_2', NOW)).toEqual(NONE)
 
 			clerkMock.getUserBillingSubscription.mockResolvedValueOnce(null)
-			expect(await userHasPaidFeature('user_3', NOW)).toBe(false)
+			expect(await getSubscriberFeatures('user_3', NOW)).toEqual(NONE)
 		})
 
-		it('caches answers per user for five minutes', async () => {
+		it('caches a plan that unlocks something for five minutes', async () => {
 			clerkMock.getUserBillingSubscription.mockResolvedValue({
-				subscriptionItems: [item('active', [{ slug: 'paid_plan' }])],
+				subscriptionItems: [item('active', ALL_FEATURES)],
 			})
-			expect(await userHasPaidFeature('user_1', NOW)).toBe(true)
+			const first = await getSubscriberFeatures('user_1', NOW)
+			expect(first).toEqual(ALL)
+			// Callers get a copy, never the cached object.
+			first.github = false
 			clerkMock.getUserBillingSubscription.mockResolvedValue({
 				subscriptionItems: [],
 			})
-			expect(await userHasPaidFeature('user_1', NOW + 60_000)).toBe(true)
+			expect(await getSubscriberFeatures('user_1', NOW + 60_000)).toEqual(
+				ALL,
+			)
 			expect(clerkMock.getUserBillingSubscription).toHaveBeenCalledTimes(
 				1,
 			)
 			expect(
-				await userHasPaidFeature('user_1', NOW + 5 * 60_000 + 1),
-			).toBe(false)
+				await getSubscriberFeatures('user_1', NOW + 5 * 60_000 + 1),
+			).toEqual(NONE)
 			expect(clerkMock.getUserBillingSubscription).toHaveBeenCalledTimes(
 				2,
 			)
 		})
 
-		it('caches a 404 (no subscription) as false but does not cache other errors', async () => {
+		it('re-checks a plan that unlocks nothing after 30 seconds', async () => {
+			clerkMock.getUserBillingSubscription.mockResolvedValueOnce({
+				subscriptionItems: [],
+			})
+			expect(await getSubscriberFeatures('user_1', NOW)).toEqual(NONE)
+			clerkMock.getUserBillingSubscription.mockResolvedValueOnce({
+				subscriptionItems: [item('active', ALL_FEATURES)],
+			})
+			expect(await getSubscriberFeatures('user_1', NOW + 10_000)).toEqual(
+				NONE,
+			)
+			expect(await getSubscriberFeatures('user_1', NOW + 30_001)).toEqual(
+				ALL,
+			)
+			expect(clerkMock.getUserBillingSubscription).toHaveBeenCalledTimes(
+				2,
+			)
+		})
+
+		it('caches a 404 (no subscription) as nothing but does not cache other errors', async () => {
 			clerkMock.getUserBillingSubscription.mockRejectedValueOnce(
 				apiError(404),
 			)
-			expect(await userHasPaidFeature('user_1', NOW)).toBe(false)
-			expect(await userHasPaidFeature('user_1', NOW + 1000)).toBe(false)
+			expect(await getSubscriberFeatures('user_1', NOW)).toEqual(NONE)
+			expect(await getSubscriberFeatures('user_1', NOW + 1000)).toEqual(
+				NONE,
+			)
 			expect(clerkMock.getUserBillingSubscription).toHaveBeenCalledTimes(
 				1,
 			)
@@ -162,27 +230,33 @@ describe('lib/subscriber', () => {
 			clerkMock.getUserBillingSubscription
 				.mockRejectedValueOnce(apiError(500))
 				.mockResolvedValueOnce({
-					subscriptionItems: [
-						item('active', [{ slug: 'paid_plan' }]),
-					],
+					subscriptionItems: [item('active', ALL_FEATURES)],
 				})
-			expect(await userHasPaidFeature('user_2', NOW)).toBe(false)
-			expect(await userHasPaidFeature('user_2', NOW)).toBe(true)
+			expect(await getSubscriberFeatures('user_2', NOW)).toEqual(NONE)
+			expect(await getSubscriberFeatures('user_2', NOW)).toEqual(ALL)
 
 			clerkMock.getUserBillingSubscription.mockRejectedValueOnce('boom')
-			expect(await userHasPaidFeature('user_3', NOW)).toBe(false)
+			expect(await getSubscriberFeatures('user_3', NOW)).toEqual(NONE)
 		})
 
 		it('makes a new Clerk client when the secret key changes', async () => {
 			clerkMock.getUserBillingSubscription.mockResolvedValue({
 				subscriptionItems: [],
 			})
-			await userHasPaidFeature('user_1', NOW)
-			await userHasPaidFeature('user_2', NOW)
+			await getSubscriberFeatures('user_1', NOW)
+			await getSubscriberFeatures('user_2', NOW)
 			expect(clerkMock.createClerkClient).toHaveBeenCalledTimes(1)
 			process.env.CLERK_SECRET_KEY = 'sk_test_456'
-			await userHasPaidFeature('user_3', NOW)
+			await getSubscriberFeatures('user_3', NOW)
 			expect(clerkMock.createClerkClient).toHaveBeenCalledTimes(2)
+			expect(await getClerkClient()).not.toBeNull()
+		})
+	})
+
+	describe('hasAnyFeature', () => {
+		it('is true only when some service is unlocked', () => {
+			expect(hasAnyFeature(NONE)).toBe(false)
+			expect(hasAnyFeature({ ...NONE, colab: true })).toBe(true)
 		})
 	})
 
@@ -210,7 +284,7 @@ describe('lib/subscriber', () => {
 			)
 		})
 
-		it('skips tokens without any required scope', async () => {
+		it('skips tokens missing a required scope', async () => {
 			clerkMock.getUserOauthAccessToken.mockResolvedValue({
 				data: [
 					{ token: 'ya29.noscope', scopes: ['openid', 'email'] },
@@ -237,6 +311,16 @@ describe('lib/subscriber', () => {
 			expect(
 				await getSubscriberOauthToken('user_1', 'google', ['sc']),
 			).toBeNull()
+
+			clerkMock.getUserOauthAccessToken.mockResolvedValue({
+				data: [
+					{ token: 'ya29.partial', scopes: ['a'] },
+					{ token: 'ya29.both', scopes: ['a', 'b'] },
+				],
+			})
+			expect(
+				await getSubscriberOauthToken('user_1', 'google', ['a', 'b']),
+			).toBe('ya29.both')
 		})
 
 		it('returns null when nothing is connected', async () => {
