@@ -8,11 +8,13 @@ export const SERVICE_IDS = [
 	'vercel',
 	'search_console',
 	'colab',
+	'clerk',
 ] as const
 export type ServiceId = (typeof SERVICE_IDS)[number]
 
 /** How a subscriber gives the server access to their own account. */
-export type ConnectionKind = 'clerk_github' | 'clerk_google' | 'vercel_token'
+export type ConnectionKind =
+	'clerk_github' | 'clerk_google' | 'vercel_token' | 'clerk_platform_key'
 
 export interface ServiceInfo {
 	id: ServiceId
@@ -66,6 +68,15 @@ export const SERVICES: Record<ServiceId, ServiceInfo> = {
 		connection: 'clerk_google',
 		scopes: [COLAB_SCOPE],
 	},
+	clerk: {
+		id: 'clerk',
+		feature: 'clerk',
+		name: 'Clerk',
+		summary:
+			'Copy your Clerk apps’ keys into Vercel and set up production, without the keys passing through the chat.',
+		connection: 'clerk_platform_key',
+		scopes: [],
+	},
 }
 
 /** Which services a subscriber's plan unlocks, keyed by service id. */
@@ -73,7 +84,13 @@ export type ServiceFeatures = Record<ServiceId, boolean>
 
 /** A features record with every service locked. */
 export function noFeatures(): ServiceFeatures {
-	return { github: false, vercel: false, search_console: false, colab: false }
+	return {
+		github: false,
+		vercel: false,
+		search_console: false,
+		colab: false,
+		clerk: false,
+	}
 }
 
 /** True when at least one service is unlocked. */

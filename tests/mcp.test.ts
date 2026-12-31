@@ -54,12 +54,14 @@ const ALL = {
 	vercel: true,
 	search_console: true,
 	colab: true,
+	clerk: false,
 }
 const NONE = {
 	github: false,
 	vercel: false,
 	search_console: false,
 	colab: false,
+	clerk: false,
 }
 
 function userToken(claims: Record<string, unknown> = {}) {
@@ -753,6 +755,7 @@ describe('api/mcp', () => {
 			...NONE,
 			search_console: true,
 			colab: true,
+			clerk: false,
 		})
 		const google = listedTools(
 			(await call({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).body,

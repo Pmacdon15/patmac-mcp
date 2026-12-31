@@ -215,6 +215,7 @@ const SERVICE_TOOLS: Record<ServiceId, readonly Tool[]> = {
 	vercel: VERCEL_TOOLS,
 	search_console: SEARCH_CONSOLE_TOOLS,
 	colab: COLAB_TOOLS,
+	clerk: [],
 }
 
 const TOOL_SERVICE: ReadonlyMap<string, ServiceId> = new Map(

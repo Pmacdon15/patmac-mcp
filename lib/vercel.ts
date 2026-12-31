@@ -3,10 +3,10 @@ const USER_AGENT = 'patmac-mcp/1.1.0'
 const MAX_LOG_LINES = 120
 const MAX_LOG_CHARS = 12000
 
-type EnvType = 'encrypted' | 'plain' | 'sensitive'
-type EnvTarget = 'production' | 'preview' | 'development'
+export type EnvType = 'encrypted' | 'plain' | 'sensitive'
+export type EnvTarget = 'production' | 'preview' | 'development'
 
-interface VercelRequestOptions {
+export interface VercelRequestOptions {
 	method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
 	path: string
 	query?: Record<string, string | number | boolean | undefined>
@@ -61,7 +61,7 @@ function redactSecrets(text: string, secrets?: string[]): string {
 	return safe
 }
 
-function sanitizeEnvVar(raw: Record<string, unknown>) {
+export function sanitizeEnvVar(raw: Record<string, unknown>) {
 	// STRICT SECURITY: Explicitly pick only non-secret metadata fields.
 	// Never return value, vsmValue, or legacyValue.
 	return {
@@ -94,7 +94,9 @@ function summarizeProject(raw: Record<string, unknown>) {
 	}
 }
 
-async function sendVercelRequest<T>(options: VercelRequestOptions): Promise<T> {
+export async function sendVercelRequest<T>(
+	options: VercelRequestOptions,
+): Promise<T> {
 	const token = options.credentials.token?.trim()
 	if (!token) {
 		throw new Error(

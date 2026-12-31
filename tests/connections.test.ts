@@ -35,6 +35,7 @@ const NONE = {
 	vercel: false,
 	search_console: false,
 	colab: false,
+	clerk: false,
 }
 const DISCONNECTED = {
 	connected: false,
@@ -103,6 +104,7 @@ describe('lib/connections', () => {
 				connected: true,
 				detail: 'pat@example.com',
 			},
+			clerk: { unlocked: false, connected: false, detail: null },
 		})
 		expect(mocks.getUser).toHaveBeenCalledWith('user_1')
 		expect(mocks.getSubscriberFeatures).toHaveBeenCalledWith('user_1')
@@ -164,6 +166,7 @@ describe('lib/connections', () => {
 			vercel: { unlocked: true, connected: false, detail: null },
 			search_console: { unlocked: false, connected: false, detail: null },
 			colab: { unlocked: false, connected: false, detail: null },
+			clerk: { unlocked: false, connected: false, detail: null },
 		})
 	})
 
@@ -171,6 +174,7 @@ describe('lib/connections', () => {
 		const overview = await getConnectionsOverview('user_1', {
 			...NONE,
 			colab: true,
+			clerk: false,
 		})
 		expect(overview.colab.unlocked).toBe(true)
 		expect(overview.github.unlocked).toBe(false)

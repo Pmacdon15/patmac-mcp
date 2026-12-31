@@ -115,6 +115,15 @@ export async function getConnectionsOverview(
 			}
 			continue
 		}
+		if (service === 'clerk') {
+			// Placeholder until the Clerk Platform API key store lands.
+			overview[service] = {
+				unlocked: unlocked[service] === true,
+				connected: false,
+				detail: null,
+			}
+			continue
+		}
 		overview[service] = {
 			unlocked: unlocked[service] === true,
 			...oauthConnection(service, accounts),

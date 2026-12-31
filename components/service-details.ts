@@ -124,4 +124,10 @@ export const SERVICE_DETAILS: Record<ServiceId, ServiceDetails> = {
 			},
 		],
 	},
+	clerk: {
+		jack: '05',
+		cable: 'var(--c-clerk)',
+		connectVia: 'A Clerk Platform API key you paste',
+		tools: [],
+	},
 }

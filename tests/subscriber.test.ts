@@ -58,12 +58,14 @@ describe('lib/subscriber', () => {
 		vercel: false,
 		search_console: false,
 		colab: false,
+		clerk: false,
 	}
 	const ALL = {
 		github: true,
 		vercel: true,
 		search_console: true,
 		colab: true,
+		clerk: false,
 	}
 	const ALL_FEATURES = [
 		{ slug: 'github' },
@@ -92,6 +94,7 @@ describe('lib/subscriber', () => {
 				...NONE,
 				github: true,
 				colab: true,
+				clerk: false,
 			})
 			expect(clerkMock.createClerkClient).toHaveBeenCalledWith({
 				secretKey: 'sk_test_123',
