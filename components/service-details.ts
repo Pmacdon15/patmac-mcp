@@ -72,6 +72,14 @@ export const SERVICE_DETAILS: Record<ServiceId, ServiceDetails> = {
 					'vercel_trigger_redeploy',
 				],
 			},
+			{
+				label: 'Compare code with env vars, clean up unused',
+				names: ['vercel_env_diff', 'vercel_env_delete_unused'],
+			},
+			{
+				label: 'Generate a secret straight into Vercel',
+				names: ['vercel_generate_secret'],
+			},
 		],
 	},
 	search_console: {
@@ -127,7 +135,25 @@ export const SERVICE_DETAILS: Record<ServiceId, ServiceDetails> = {
 	clerk: {
 		jack: '05',
 		cable: 'var(--c-clerk)',
-		connectVia: 'A Clerk Platform API key you paste',
-		tools: [],
+		connectVia:
+			'A Clerk Platform API key you paste, plus your Vercel token',
+		tools: [
+			{
+				label: 'List your Clerk applications and instances',
+				names: ['clerk_list_applications'],
+			},
+			{
+				label: 'Copy an app’s keys into a Vercel project, unseen',
+				names: ['clerk_sync_keys_to_vercel'],
+			},
+			{
+				label: 'Set up production on your domain, DNS and keys included',
+				names: ['clerk_setup_production'],
+			},
+			{
+				label: 'Re-check DNS and SSL for the production domain',
+				names: ['clerk_check_production_domain'],
+			},
+		],
 	},
 }

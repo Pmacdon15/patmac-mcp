@@ -1,5 +1,5 @@
 /**
- * The four services a subscriber can use. Each one is locked behind its own
+ * The five services a subscriber can use. Each one is locked behind its own
  * Clerk Billing feature (the feature key is the service id), so a plan can
  * bundle any of them. Safe to import from client components: no secrets here.
  */

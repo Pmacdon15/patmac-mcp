@@ -1,6 +1,6 @@
 # Patmac MCP
 
-One remote MCP URL that lets an AI app work in GitHub, Vercel, Google Search Console and Google Colab, acting as the person who connected it and with only the access each service needs.
+One remote MCP URL that lets an AI app work in GitHub, Vercel, Google Search Console, Google Colab and Clerk, acting as the person who connected it and with only the access each service needs.
 
 - Website: https://mcp.patmac.ca
 - MCP URL: **`https://mcp.patmac.ca/api/mcp`** (the `/api/mcp` part matters)
@@ -30,11 +30,11 @@ Works with any client that supports remote MCP servers with OAuth: Claude, Gemin
 There is one way in, and it is the same for everyone, including whoever deployed the server:
 
 1. **Sign up** on the website. Sign-in is [Clerk](https://clerk.com).
-2. **Get the plan** on `/pricing`. Each service is its own Clerk Billing feature, and the feature key is the service id: `github`, `vercel`, `search_console`, `colab`. Today there is one plan and it includes all four. Prices are set in Clerk and `/pricing` shows them with Clerk's pricing table, so no price lives in this repository.
-3. **Connect your own accounts** on `/connections`: GitHub and Google through Clerk, and a Vercel token you paste.
+2. **Get the plan** on `/pricing`. Each service is its own Clerk Billing feature, and the feature key is the service id: `github`, `vercel`, `search_console`, `colab`, `clerk`. Today there is one plan and it includes all five. Prices are set in Clerk and `/pricing` shows them with Clerk's pricing table, so no price lives in this repository.
+3. **Connect your own accounts** on `/connections`: GitHub and Google through Clerk, a Vercel token you paste, and a Clerk Platform API key you paste.
 4. **Add the MCP URL** to your AI app and press **Approve as &lt;email&gt;** on the page that opens.
 
-Every tool call runs with the caller's own connected account. The server keeps no GitHub, Google or Vercel credentials of its own, and nothing in its environment grants access to a service.
+Every tool call runs with the caller's own connected account. The server keeps no GitHub, Google, Vercel or Clerk Platform credentials of its own, and nothing in its environment grants access to a service.
 
 Clerk switches on only when both `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` are set. Until then the website still builds and serves its pages, but the approval page says sign-in isn't set up yet and no app can connect.
 
@@ -62,8 +62,36 @@ Uses your GitHub account with the `repo` scope. Archiving also needs admin on th
 | Project domains                                          | `vercel_list_project_domains`, `vercel_add_project_domain`, `vercel_remove_project_domain`, `vercel_verify_project_domain` |
 | Domains and DNS                                          | `vercel_list_domains`, `vercel_list_dns_records`, `vercel_create_dns_record`, `vercel_delete_dns_record`                   |
 | Deployments                                              | `vercel_list_deployments`, `vercel_get_deployment`, `vercel_trigger_redeploy`, `vercel_get_deployment_logs`                |
+| Code vs env vars                                         | `vercel_env_diff`, `vercel_env_delete_unused`                                                                              |
+| Secrets                                                  | `vercel_generate_secret`                                                                                                   |
 
 Uses the token you saved on `/connections` and the team saved with it.
+
+- **`vercel_env_diff`** compares the environment variable names a GitHub repository's code reads with the names set on a Vercel project, and lists the ones **missing** from Vercel and the ones **unused** by the code. It reads the repository through your connected GitHub account, so it also needs the `github` feature and GitHub connected. It compares names only; no value is read.
+- **`vercel_env_delete_unused`** deletes unused variables, but only the keys you confirm after reviewing the diff.
+- **`vercel_generate_secret`** makes a random secret on the server (for `AUTH_SECRET`, `CRON_SECRET`, a webhook signing key and the like) and saves it straight into the project as a **Sensitive** variable. The value is never shown, to the AI app or to you, and can't be read back from Vercel. It refuses `NEXT_PUBLIC_` names and won't overwrite an existing key unless asked.
+
+**What the env diff can't see.** It searches the code's text for references such as `process.env.NAME` and `process.env['NAME']`, so treat "unused" as "not found in the code", not as proof:
+
+- names built at run time (`process.env[name]`) aren't found;
+- variables a library or the platform reads by itself (for example `CLERK_SECRET_KEY` read inside Clerk's SDK, `DATABASE_URL` read by an ORM config, or Vercel's own `VERCEL_*` system variables) can show as unused;
+- code in other repositories, build scripts, CI workflows or files the search skips can use a variable this repository doesn't mention;
+- very large repositories may be searched only in part.
+
+Check the unused list before deleting anything, and redeploy after a change, since Vercel applies env changes only to new deployments.
+
+### Clerk (feature `clerk`)
+
+Sets up your own Clerk applications' keys and production instances without a key ever passing through the chat.
+
+| Tool                            | What it does                                                                                                                                                                                                                     |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `clerk_list_applications`       | Your Clerk applications and their development and production instances. Secret keys are never returned.                                                                                                                          |
+| `clerk_sync_keys_to_vercel`     | Copies an application's publishable and secret keys into a Vercel project's environment variables, server-side: development keys go to Preview and Development, live keys to Production. Answers with the variable names it set. |
+| `clerk_setup_production`        | Creates the application's production instance on your domain, adds Clerk's DNS records to that domain when Vercel manages its DNS, copies the live keys into the Vercel project and starts Clerk's domain verification.          |
+| `clerk_check_production_domain` | Checks the production domain's DNS and SSL verification again and says what is still pending.                                                                                                                                    |
+
+Uses the Clerk Platform API key you saved on `/connections`, and the Vercel token saved there too, since the keys and DNS records go into your Vercel account. Clerk's Platform API is in beta, so your workspace may need access to it first.
 
 ### Google Search Console (feature `search_console`, read-only)
 
@@ -86,25 +114,28 @@ Uses your Google account with `colaboratory`.
 
 Everything happens on **`/connections`**, once your plan includes the service.
 
-| Service        | How it connects                  | Access asked for                                                    | Stored where                     |
-| -------------- | -------------------------------- | ------------------------------------------------------------------- | -------------------------------- |
-| GitHub         | Clerk social connection (GitHub) | `repo`                                                              | Clerk holds the OAuth token      |
-| Search Console | Clerk social connection (Google) | `https://www.googleapis.com/auth/webmasters.readonly`               | Clerk holds the OAuth token      |
-| Colab          | The same Google connection       | `https://www.googleapis.com/auth/colaboratory`                      | Clerk holds the OAuth token      |
-| Vercel         | A token you create and paste     | Whatever the token allows; the page asks for one team and an expiry | Neon, encrypted with AES-256-GCM |
+| Service        | How it connects                         | Access asked for                                                    | Stored where                     |
+| -------------- | --------------------------------------- | ------------------------------------------------------------------- | -------------------------------- |
+| GitHub         | Clerk social connection (GitHub)        | `repo`                                                              | Clerk holds the OAuth token      |
+| Search Console | Clerk social connection (Google)        | `https://www.googleapis.com/auth/webmasters.readonly`               | Clerk holds the OAuth token      |
+| Colab          | The same Google connection              | `https://www.googleapis.com/auth/colaboratory`                      | Clerk holds the OAuth token      |
+| Vercel         | A token you create and paste            | Whatever the token allows; the page asks for one team and an expiry | Neon, encrypted with AES-256-GCM |
+| Clerk          | A Platform API key you create and paste | Whatever the key allows in your Clerk workspace                     | Neon, encrypted with AES-256-GCM |
 
 - **GitHub and Google.** The page asks Clerk for a scope only when you connect that service (`createExternalAccount` or `reauthorize` with `additionalScopes`). Search Console and Colab share one Google account, and connecting one keeps the other's scope. At call time the server reads the token from Clerk (`getUserOauthAccessToken`) and skips any token without the scope.
 - **Vercel.** Vercel has no OAuth flow for this, so you make a token at [vercel.com/account/settings/tokens](https://vercel.com/account/settings/tokens), ideally scoped to one team with an expiry, and paste it with an optional team ID (`team_...`). The server checks it with Vercel (`/v2/user`, the team if given, and the token's own expiry when Vercel reports one), encrypts it and stores it in the `vercel_tokens` table. Only the Vercel username, team and dates are ever shown back. A token past its expiry is not used.
-- **Disconnecting.** Each service has a disconnect button. For GitHub and Google it removes the account from Clerk; for Vercel it deletes the stored token. You can also revoke access on GitHub, Google or Vercel directly.
+- **Clerk.** In the [Clerk dashboard](https://dashboard.clerk.com), open your workspace settings and create a Platform API key, then paste it. The server checks it with Clerk (`GET /v1/platform/me`), encrypts it with the same key and format as Vercel tokens and stores it in the `clerk_platform_keys` table. Only the workspace ID it acts for and the save date are shown back. The Clerk tools also use your saved Vercel token.
+- **Disconnecting.** Each service has a disconnect button. For GitHub and Google it removes the account from Clerk; for Vercel and Clerk it deletes the stored token or key. You can also revoke access on GitHub, Google, Vercel or Clerk directly.
 
 ## Security model
 
-- **No shared credentials.** The server reads no GitHub, Google or Vercel credentials from its environment. Every call uses the caller's own connected account; if it isn't connected, the tool says so and stops. One person's access is never used for another.
+- **No shared credentials.** The server reads no GitHub, Google, Vercel or Clerk Platform credentials from its environment. (Its own `CLERK_SECRET_KEY` runs sign-in and billing for this site only; the Clerk tools never use it.) Every call uses the caller's own connected account; if it isn't connected, the tool says so and stops. One person's access is never used for another.
 - **One way in.** Every app is approved by a signed-in Clerk user on the approval page. There is no passphrase and no raw bearer token. `MCP_AUTH_TOKEN` only signs the OAuth codes and tokens the server issues; nobody types it and it unlocks nothing by itself.
 - **The plan is checked on every request.** The approval page reads features from the live Clerk session. After that, every MCP request and every refresh-token exchange asks Clerk Billing which features the plan includes, cached per user for 5 minutes (30 seconds when nothing is unlocked). A cancelled plan keeps working until the end of its paid period; then requests get a 403 that points to `/pricing`. Lookups fail closed: no Clerk key, no subscription or a Clerk error means nothing is unlocked.
 - **Tools are filtered per service.** `tools/list` returns only the unlocked services' tools, and `tools/call` refuses a locked one.
-- **Minimal scopes.** GitHub `repo`; Google `webmasters.readonly` and `colaboratory`; Vercel whatever the pasted token allows. Each scope is asked for only when its service is connected.
-- **Stored secrets are encrypted.** Vercel tokens are sealed with AES-256-GCM under `TOKEN_ENCRYPTION_KEY`. GitHub and Google tokens stay in Clerk and are never stored here.
+- **Minimal scopes.** GitHub `repo`; Google `webmasters.readonly` and `colaboratory`; Vercel and Clerk whatever the pasted token or key allows. Each scope is asked for only when its service is connected.
+- **Stored secrets are encrypted.** Vercel tokens and Clerk Platform API keys are sealed with AES-256-GCM under `TOKEN_ENCRYPTION_KEY`. GitHub and Google tokens stay in Clerk and are never stored here.
+- **No tool returns a secret.** Secret values move only between services, on the server: `clerk_sync_keys_to_vercel` and `clerk_setup_production` read Clerk secret keys and write them into Vercel, and `vercel_generate_secret` writes a value it made. Their results name the variables, never the values, and errors are redacted. The environment variable tools never decrypt values, and `vercel_env_diff` compares names only.
 - **Nothing sensitive is logged.** Sentry gets no headers, cookies, query strings, bodies, MCP inputs or outputs, or stack-frame variables.
 - **Apps never see account tokens.** They hold only this server's own signed OAuth tokens.
 
@@ -119,10 +150,10 @@ Everything happens on **`/connections`**, once your plan includes the service.
    │
    └─ Clerk user ──▶ Clerk Billing features (cached)
                      ├─ GitHub / Google tokens ◀── Clerk external accounts
-                     └─ Vercel token ◀── Neon (AES-256-GCM)
+                     └─ Vercel token, Clerk Platform key ◀── Neon (AES-256-GCM)
                                 │
                                 ▼
-                     GitHub · Vercel · Search Console · Colab
+                     GitHub · Vercel · Search Console · Colab · Clerk
 
  Website, static shells: /  /pricing  /connections  /account  /sign-in  /sign-up
 ```
@@ -133,16 +164,16 @@ Everything happens on **`/connections`**, once your plan includes the service.
 - **Stateless tokens.** Codes and tokens are HMAC-signed with `MCP_AUTH_TOKEN`; no session is stored. Access tokens last 1 day, refresh tokens 1 year, and every token carries the Clerk user id it was approved for. Changing `MCP_AUTH_TOKEN` signs out every app.
 - **Clerk middleware.** `proxy.ts` (the Next.js 16 name for middleware) runs Clerk only when it is configured. `/api/mcp` takes bearer tokens and stays out of it.
 
-| Path             | Contents                                                                                                                                                                                                                                                                                        |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app/`           | Pages, `app/api/**` route handlers, `manifest.ts` and the icons (`icon.svg`, `favicon.ico`, `apple-icon.png`)                                                                                                                                                                                   |
-| `components/`    | Header, footer, pricing and connection widgets; site name and URLs in `site-config.ts`                                                                                                                                                                                                          |
-| `server/`        | `mcp.ts` (JSON-RPC, per-user plan checks, tool routing) and `oauth/*.ts`                                                                                                                                                                                                                        |
-| `lib/`           | Tools (`github-repos.ts`, `vercel.ts`, `search-console.ts`, `colab.ts`), `services.ts` (services, features, scopes), `subscriber.ts` (Billing checks, Clerk tokens), `connections.ts`, `vercel-tokens.ts` (encryption and Neon), `clerk-config.ts`, `oauth.ts`, `sentry.ts`, `route-adapter.ts` |
-| `db/migrations/` | `001_vercel_tokens.sql`                                                                                                                                                                                                                                                                         |
-| `scripts/`       | Sentry auto-fix scripts for GitHub Actions, and `generate-icons.py`                                                                                                                                                                                                                             |
-| `public/`        | `icon-192.png`, `icon-512.png`                                                                                                                                                                                                                                                                  |
-| `tests/`         | Vitest unit tests                                                                                                                                                                                                                                                                               |
+| Path             | Contents                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app/`           | Pages, `app/api/**` route handlers, `manifest.ts` and the icons (`icon.svg`, `favicon.ico`, `apple-icon.png`)                                                                                                                                                                                                                                                                                 |
+| `components/`    | Header, footer, pricing and connection widgets; site name and URLs in `site-config.ts`                                                                                                                                                                                                                                                                                                        |
+| `server/`        | `mcp.ts` (JSON-RPC, per-user plan checks, tool routing) and `oauth/*.ts`                                                                                                                                                                                                                                                                                                                      |
+| `lib/`           | Tools (`github-repos.ts`, `vercel.ts`, `vercel-secrets.ts`, `search-console.ts`, `colab.ts`, `clerk-platform.ts`), `services.ts` (services, features, scopes), `subscriber.ts` (Billing checks, Clerk tokens), `connections.ts`, `vercel-tokens.ts` (encryption and Neon), `clerk-platform-keys.ts` (Clerk Platform API keys), `clerk-config.ts`, `oauth.ts`, `sentry.ts`, `route-adapter.ts` |
+| `db/migrations/` | `001_vercel_tokens.sql`, `002_clerk_platform_keys.sql`                                                                                                                                                                                                                                                                                                                                        |
+| `scripts/`       | Sentry auto-fix scripts for GitHub Actions, and `generate-icons.py`                                                                                                                                                                                                                                                                                                                           |
+| `public/`        | `icon-192.png`, `icon-512.png`                                                                                                                                                                                                                                                                                                                                                                |
+| `tests/`         | Vitest unit tests                                                                                                                                                                                                                                                                                                                                                                             |
 
 ## Self-hosting
 
@@ -175,7 +206,7 @@ Save the value as `MCP_AUTH_TOKEN`. It signs every OAuth code and token the serv
 
 **b. Billing.** In **Billing → Settings**, turn on Billing with plans **for users** (the server checks each user's own subscription, not an organization's). Then create:
 
-1. Four **features** with exactly these keys:
+1. Five **features** with exactly these keys:
 
     | Feature key      | Unlocks              |
     | ---------------- | -------------------- |
@@ -183,8 +214,9 @@ Save the value as `MCP_AUTH_TOKEN`. It signs every OAuth code and token the serv
     | `vercel`         | Vercel tools         |
     | `search_console` | Search Console tools |
     | `colab`          | Colab tools          |
+    | `clerk`          | Clerk tools          |
 
-2. One **plan for users** that includes all four. Price, period and trial are yours to choose. You can split services into separate plans later without changing code.
+2. One **plan for users** that includes all five. Price, period and trial are yours to choose. You can split services into separate plans later without changing code.
 
 `/pricing` shows the plans with Clerk's `<PricingTable />`, and the **Billing** tab on `/account` lets users change or cancel. The development instance charges through Clerk's test gateway (Stripe test cards).
 
@@ -200,25 +232,25 @@ Save the value as `MCP_AUTH_TOKEN`. It signs every OAuth code and token the serv
 
 **e. Production instance.** Create Clerk's production instance on your own domain (`*.vercel.app` isn't allowed; if another Clerk app already uses your apex domain, use a subdomain such as `mcp.example.com`). Add the CNAME records Clerk lists (typically `clerk`, `accounts`, `clkmail` and two DKIM records) and wait until Clerk shows them verified. Then, in the production instance:
 
-- recreate the four features and the plan, and connect **Stripe** under **Billing → Settings → Payment gateway**;
+- recreate the five features and the plan, and connect **Stripe** under **Billing → Settings → Payment gateway**;
 - set up both SSO connections again (a second GitHub OAuth App, and Clerk's production redirect URI on the Google client);
 - put the `pk_live_...` and `sk_live_...` keys in Vercel's **Production** environment, and keep the test keys for **Preview**.
 
-### 5. Neon: Vercel token storage
+### 5. Neon: Vercel token and Clerk key storage
 
-Needed for the Vercel tools.
+Needed for the Vercel and Clerk tools.
 
 1. Create a Neon project, or add Neon from the Vercel Marketplace, which sets `DATABASE_URL` for you. Otherwise copy the connection string into `DATABASE_URL`.
-2. Run `db/migrations/001_vercel_tokens.sql` in Neon's SQL editor, or skip it: the server creates the table on first use.
+2. Run `db/migrations/001_vercel_tokens.sql` and `db/migrations/002_clerk_platform_keys.sql` in Neon's SQL editor, or skip them: the server creates each table on first use. An existing copy upgrading to the Clerk tools only needs `002`.
 3. Generate the encryption key and save it as `TOKEN_ENCRYPTION_KEY` (64 hex characters, or 32 bytes as base64):
 
     ```bash
     openssl rand -hex 32
     ```
 
-    Changing this key makes every stored token unreadable, and everyone has to paste theirs again.
+    Changing this key makes every stored token and key unreadable, and everyone has to paste theirs again.
 
-Without both variables, the Vercel form answers "Vercel tokens aren't set up on this server."
+Without both variables, the Vercel form answers "Vercel tokens aren't set up on this server." and the Clerk form "Clerk Platform API keys aren't set up on this server."
 
 ### 6. Sentry (optional)
 
@@ -236,7 +268,7 @@ curl -s https://<your-domain>/.well-known/oauth-protected-resource
 
 1. Sign up on `/sign-up` with your own account.
 2. Give your account the features: subscribe to your plan on `/pricing` (a Stripe test card works in the development instance), or give your user the plan from the Clerk dashboard if your Billing setup allows it.
-3. Connect GitHub, Google and Vercel on `/connections`.
+3. Connect GitHub, Google, Vercel and Clerk on `/connections`.
 4. Add the MCP URL to your AI app, as [Connecting a client](#connecting-a-client) describes, and press **Approve as &lt;email&gt;**.
 
 ## Migrating from the passphrase version
@@ -251,20 +283,20 @@ Earlier versions had an owner path: the owner approved apps by typing `MCP_AUTH_
 
 Never commit values. [`.env.example`](.env.example) has the same list in the same groups.
 
-| Variable                            | Group   | Required             | Notes                                                                                      |
-| ----------------------------------- | ------- | -------------------- | ------------------------------------------------------------------------------------------ |
-| `MCP_AUTH_TOKEN`                    | Signing | Yes                  | Signs OAuth codes and tokens (`openssl rand -hex 32`). Changing it signs out every app     |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk   | Yes                  | Clerk is on only when this and `CLERK_SECRET_KEY` are both set. Redeploy after changing it |
-| `CLERK_SECRET_KEY`                  | Clerk   | Yes                  | Billing checks and users' GitHub and Google tokens                                         |
-| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`     | Clerk   | Recommended          | `/sign-in`                                                                                 |
-| `NEXT_PUBLIC_CLERK_SIGN_UP_URL`     | Clerk   | Recommended          | `/sign-up`                                                                                 |
-| `DATABASE_URL`                      | Storage | For the Vercel tools | Neon connection string                                                                     |
-| `TOKEN_ENCRYPTION_KEY`              | Storage | For the Vercel tools | 32 bytes: 64 hex characters or base64                                                      |
-| `SENTRY_DSN`                        | Sentry  | No                   | Nothing is sent when unset                                                                 |
-| `SENTRY_ENVIRONMENT`                | Sentry  | No                   | Defaults to `VERCEL_ENV`                                                                   |
-| `SENTRY_TRACES_SAMPLE_RATE`         | Sentry  | No                   | `0` to `1`, default `1.0`                                                                  |
+| Variable                            | Group   | Required                       | Notes                                                                                      |
+| ----------------------------------- | ------- | ------------------------------ | ------------------------------------------------------------------------------------------ |
+| `MCP_AUTH_TOKEN`                    | Signing | Yes                            | Signs OAuth codes and tokens (`openssl rand -hex 32`). Changing it signs out every app     |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk   | Yes                            | Clerk is on only when this and `CLERK_SECRET_KEY` are both set. Redeploy after changing it |
+| `CLERK_SECRET_KEY`                  | Clerk   | Yes                            | Billing checks and users' GitHub and Google tokens                                         |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_URL`     | Clerk   | Recommended                    | `/sign-in`                                                                                 |
+| `NEXT_PUBLIC_CLERK_SIGN_UP_URL`     | Clerk   | Recommended                    | `/sign-up`                                                                                 |
+| `DATABASE_URL`                      | Storage | For the Vercel and Clerk tools | Neon connection string                                                                     |
+| `TOKEN_ENCRYPTION_KEY`              | Storage | For the Vercel and Clerk tools | 32 bytes: 64 hex characters or base64                                                      |
+| `SENTRY_DSN`                        | Sentry  | No                             | Nothing is sent when unset                                                                 |
+| `SENTRY_ENVIRONMENT`                | Sentry  | No                             | Defaults to `VERCEL_ENV`                                                                   |
+| `SENTRY_TRACES_SAMPLE_RATE`         | Sentry  | No                             | `0` to `1`, default `1.0`                                                                  |
 
-Vercel sets `VERCEL_ENV` and `VERCEL_GIT_COMMIT_SHA` itself. The GitHub Actions secrets are in [CI](#ci-and-the-sentry-auto-fix-pipeline). No service credential (GitHub, Vercel or Google token) belongs in the environment: each user connects their own.
+Vercel sets `VERCEL_ENV` and `VERCEL_GIT_COMMIT_SHA` itself. The GitHub Actions secrets are in [CI](#ci-and-the-sentry-auto-fix-pipeline). No service credential (GitHub, Vercel, Google or Clerk Platform token) belongs in the environment: each user connects their own.
 
 ## Connecting a client
 
@@ -335,25 +367,28 @@ A failed run shows the API error on its summary page. Sentry `401 Invalid token`
 
 ## Troubleshooting
 
-| What you see                                          | Cause and fix                                                                                                                                        |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "Couldn't finish connecting" right after approving    | The connector URL lacks `/api/mcp`. Add it again with the full URL.                                                                                  |
-| The approval page says sign-in isn't set up yet       | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` or `CLERK_SECRET_KEY` isn't set for this environment, or was set after the last build. Set both and redeploy.    |
-| A connector that used the passphrase stopped working  | The passphrase path was removed. See [Migrating from the passphrase version](#migrating-from-the-passphrase-version) and reconnect through Clerk.    |
-| Every app signed out at once                          | `MCP_AUTH_TOKEN` changed. Reconnect each app.                                                                                                        |
-| No sign-in, pricing table or connection buttons       | Clerk isn't configured for this environment. Set both Clerk keys and redeploy.                                                                       |
-| Signed in, but the approval page points to `/pricing` | The plan includes none of the four features. Check the feature keys and the plan in the same Clerk instance (development or production) as the keys. |
-| A tool says the plan doesn't include a service        | That service's feature isn't on the plan. Plan changes can take up to 5 minutes to show.                                                             |
-| 403 "subscription is not active"                      | The plan ended or includes nothing. Subscribe again on `/pricing`.                                                                                   |
-| "Connect GitHub (or Google) on /connections first"    | The account isn't connected, or was connected without the scope. Connect or reconnect it on `/connections`.                                          |
-| Google shows "Access blocked"                         | The Google app isn't verified for these scopes yet. Add the person as a test user, or finish verification.                                           |
-| A Google connection stops every 7 days                | The Google app is in **Testing**. Publish it and get it verified.                                                                                    |
-| Colab returns 403                                     | The Colab API isn't enabled in the project that owns Clerk's Google client.                                                                          |
-| "Vercel tokens aren't set up on this server"          | `DATABASE_URL` or `TOKEN_ENCRYPTION_KEY` is missing, or the key is the wrong length.                                                                 |
-| "The stored Vercel token could not be decrypted"      | `TOKEN_ENCRYPTION_KEY` changed. Save the token again on `/connections`.                                                                              |
-| "Vercel refused this token"                           | Copied incompletely, expired or revoked. Make a new token.                                                                                           |
-| `archive_repository` returns 403                      | Your GitHub account isn't an admin of that repository.                                                                                               |
-| Checkout fails in production                          | Stripe isn't connected to the production Clerk instance.                                                                                             |
+| What you see                                               | Cause and fix                                                                                                                                        |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "Couldn't finish connecting" right after approving         | The connector URL lacks `/api/mcp`. Add it again with the full URL.                                                                                  |
+| The approval page says sign-in isn't set up yet            | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` or `CLERK_SECRET_KEY` isn't set for this environment, or was set after the last build. Set both and redeploy.    |
+| A connector that used the passphrase stopped working       | The passphrase path was removed. See [Migrating from the passphrase version](#migrating-from-the-passphrase-version) and reconnect through Clerk.    |
+| Every app signed out at once                               | `MCP_AUTH_TOKEN` changed. Reconnect each app.                                                                                                        |
+| No sign-in, pricing table or connection buttons            | Clerk isn't configured for this environment. Set both Clerk keys and redeploy.                                                                       |
+| Signed in, but the approval page points to `/pricing`      | The plan includes none of the five features. Check the feature keys and the plan in the same Clerk instance (development or production) as the keys. |
+| A tool says the plan doesn't include a service             | That service's feature isn't on the plan. Plan changes can take up to 5 minutes to show.                                                             |
+| 403 "subscription is not active"                           | The plan ended or includes nothing. Subscribe again on `/pricing`.                                                                                   |
+| "Connect GitHub (or Google) on /connections first"         | The account isn't connected, or was connected without the scope. Connect or reconnect it on `/connections`.                                          |
+| Google shows "Access blocked"                              | The Google app isn't verified for these scopes yet. Add the person as a test user, or finish verification.                                           |
+| A Google connection stops every 7 days                     | The Google app is in **Testing**. Publish it and get it verified.                                                                                    |
+| Colab returns 403                                          | The Colab API isn't enabled in the project that owns Clerk's Google client.                                                                          |
+| "Vercel tokens aren't set up on this server"               | `DATABASE_URL` or `TOKEN_ENCRYPTION_KEY` is missing, or the key is the wrong length.                                                                 |
+| "The stored Vercel token could not be decrypted"           | `TOKEN_ENCRYPTION_KEY` changed. Save the token again on `/connections`.                                                                              |
+| "Vercel refused this token"                                | Copied incompletely, expired or revoked. Make a new token.                                                                                           |
+| "Clerk Platform API keys aren't set up on this server"     | `DATABASE_URL` or `TOKEN_ENCRYPTION_KEY` is missing, or the key is the wrong length.                                                                 |
+| "Clerk refused this key"                                   | Copied incompletely or revoked, or your workspace doesn't have Platform API access yet. Make a new key in your Clerk workspace settings.             |
+| "The stored Clerk Platform API key could not be decrypted" | `TOKEN_ENCRYPTION_KEY` changed. Save the key again on `/connections`.                                                                                |
+| `archive_repository` returns 403                           | Your GitHub account isn't an admin of that repository.                                                                                               |
+| Checkout fails in production                               | Stripe isn't connected to the production Clerk instance.                                                                                             |
 
 ## License and branding
 

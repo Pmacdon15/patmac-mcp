@@ -183,8 +183,9 @@ const sections: LegalSection[] = [
 					approve, and you are responsible for what that AI app does
 					with the tools, including mistakes it makes. Review what it
 					plans to do, use the least access that works (for example, a
-					Vercel token scoped to one team, with an expiry), and
-					disconnect anything you no longer need on the{' '}
+					Vercel token scoped to one team, with an expiry), check what
+					a tool will change before it deletes env vars or adds DNS
+					records, and disconnect anything you no longer need on the{' '}
 					<Link className={textLink} href={CONNECTIONS_PATH}>
 						Connections
 					</Link>{' '}
