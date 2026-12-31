@@ -1,0 +1,10 @@
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" >
+	<title>Patmac MCP</title>
+	<rect fill="#17140f" height="64" rx="13" width="64"/>
+	<path d="M19 21C19 52 45 12 45 43" fill="none" stroke="#c8f031" stroke-linecap="round" stroke-width="7.5"/>
+	<circle cx="19" cy="21" fill="#17140f" r="7" stroke="#f2eee3" stroke-width="4"/>
+	<circle cx="19" cy="21" fill="#f2eee3" r="3.2"/>
+	<circle cx="45" cy="43" fill="#17140f" r="7" stroke="#f2eee3" stroke-width="4"/>
+	<circle cx="45" cy="43" fill="#c8f031" r="3.2"/>
+	<circle cx="47" cy="16" fill="#ff5b2e" r="2.6"/>
+</svg>

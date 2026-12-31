@@ -1,26 +1,39 @@
 {
-	"name": "github-signed-commit-mcp",
+	"name": "patmac-mcp",
 	"version": "1.1.0",
 	"private": true,
 	"license": "SEE LICENSE IN LICENSE",
-	"description": "Minimal Streamable HTTP MCP server on Vercel for GitHub-signed (Verified) commits and Vercel management.",
+	"description": "Patmac MCP: a remote MCP server on Vercel (Next.js) for Verified GitHub commits, Vercel and Google Search Console, with Clerk sign-in and billing for subscribers.",
 	"scripts": {
+		"dev": "next dev",
+		"build": "next build",
+		"start": "next start",
 		"typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.scripts.json",
 		"lint": "biome check --write --unsafe",
 		"format": "biome format --write",
 		"test": "vitest run",
 		"test:watch": "vitest",
-		"test:coverage": "vitest run --coverage",
-		"dev": "vercel dev"
+		"test:coverage": "vitest run --coverage"
 	},
 	"dependencies": {
-		"@sentry/node": "^11.28.0"
+		"@clerk/backend": "3.41.0",
+		"@clerk/nextjs": "7.15.3",
+		"@neondatabase/serverless": "^1.2.2",
+		"@sentry/node": "^11.28.0",
+		"next": "16.5.3",
+		"react": "19.3.1",
+		"react-dom": "19.3.1",
+		"zod": "4.6.7"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.11",
+		"@tailwindcss/postcss": "4.3.5",
 		"@types/node": "^22.0.0",
+		"@types/react": "^19.3.4",
+		"@types/react-dom": "^19.3.0",
 		"@vercel/node": "^5.0.0",
 		"@vitest/coverage-v8": "^5.1.2",
+		"tailwindcss": "4.3.5",
 		"typescript": "^5.7.0",
 		"vitest": "^5.1.2"
 	},

@@ -3,8 +3,8 @@ import {
 	GITHUB_REPO_TOOL_NAMES,
 	GITHUB_REPO_TOOLS,
 	handleGithubRepoTool,
-} from '../lib/github-repos.js'
-import { makeFetchResponse } from './helpers.js'
+} from '../lib/github-repos'
+import { makeFetchResponse } from './helpers'
 
 const TOKEN = 'ghp_test_token'
 
@@ -208,5 +208,41 @@ describe('lib/github-repos', () => {
 		await expect(
 			handleGithubRepoTool('archive_repository', args, TOKEN),
 		).rejects.toThrow(/HTTP 500: boom\.$/)
+	})
+
+	it("names the user's connected account in hints and refuses a missing token", async () => {
+		const fetchMock = vi.mocked(fetch)
+		const args = {
+			owner: 'Pmacdon15',
+			repo: 'patmac.org',
+			confirm: 'Pmacdon15/patmac.org',
+		}
+
+		fetchMock
+			.mockResolvedValueOnce(makeFetchResponse(repoState(false)))
+			.mockResolvedValueOnce(makeFetchResponse('no', { status: 403 }))
+		await expect(
+			handleGithubRepoTool('archive_repository', args, 'gho_sub'),
+		).rejects.toThrow(
+			/HTTP 403.* Your connected GitHub account needs "Administration/,
+		)
+
+		fetchMock.mockResolvedValueOnce(makeFetchResponse('', { status: 404 }))
+		await expect(
+			handleGithubRepoTool('unarchive_repository', args, 'gho_sub'),
+		).rejects.toThrow(/or your connected GitHub account cannot see it\./)
+
+		for (const [, init] of fetchMock.mock.calls) {
+			expect(
+				(init?.headers as Record<string, string> | undefined)
+					?.Authorization,
+			).toBe('Bearer gho_sub')
+		}
+
+		fetchMock.mockClear()
+		await expect(
+			handleGithubRepoTool('archive_repository', args, '  '),
+		).rejects.toThrow(/No GitHub account connected/)
+		expect(fetchMock).not.toHaveBeenCalled()
 	})
 })

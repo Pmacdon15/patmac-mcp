@@ -12,8 +12,8 @@ import {
 	signToken,
 	verifyPkceS256,
 	verifyToken,
-} from '../lib/oauth.js'
-import { createMockReq, createMockRes } from './helpers.js'
+} from '../lib/oauth'
+import { createMockReq, createMockRes } from './helpers'
 
 const SECRET = 'super-secret-test-key'
 

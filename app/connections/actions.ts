@@ -1,0 +1,70 @@
+'use server'
+
+import { auth } from '@clerk/nextjs/server'
+import { refresh } from 'next/cache'
+import { clerkEnabled } from '@/lib/clerk-config'
+import { deleteVercelToken, saveVercelToken } from '@/lib/connections'
+import { SERVICES } from '@/lib/services'
+
+export interface VercelFormState {
+	ok: boolean
+	message: string | null
+}
+
+const SIGNED_OUT: VercelFormState = {
+	ok: false,
+	message: 'Sign in first, then try again.',
+}
+
+function field(formData: FormData, name: string): string | null {
+	const value = formData.get(name)
+	if (typeof value !== 'string') return null
+	const trimmed = value.trim()
+	return trimmed ? trimmed : null
+}
+
+/** Checks the pasted Vercel token with Vercel, then stores it encrypted. */
+export async function saveVercelTokenAction(
+	_previous: VercelFormState,
+	formData: FormData,
+): Promise<VercelFormState> {
+	if (!clerkEnabled) return SIGNED_OUT
+	const { userId, has } = await auth()
+	if (!userId) return SIGNED_OUT
+	if (!has({ feature: SERVICES.vercel.feature })) {
+		return {
+			ok: false,
+			message:
+				"Vercel isn't in your plan yet. Subscribe on the pricing page first.",
+		}
+	}
+
+	const result = await saveVercelToken(userId, {
+		token: field(formData, 'token'),
+		teamId: field(formData, 'teamId'),
+	})
+	if (!result.ok) return { ok: false, message: result.error }
+
+	refresh()
+	const team = result.teamId ? ` for team ${result.teamId}` : ''
+	return {
+		ok: true,
+		message: `Vercel connected as ${result.label}${team}.`,
+	}
+}
+
+/** Deletes the stored Vercel token. */
+export async function deleteVercelTokenAction(
+	_previous: VercelFormState,
+	_formData: FormData,
+): Promise<VercelFormState> {
+	if (!clerkEnabled) return SIGNED_OUT
+	const { userId } = await auth()
+	if (!userId) return SIGNED_OUT
+
+	const result = await deleteVercelToken(userId)
+	if (!result.ok) return { ok: false, message: result.error }
+
+	refresh()
+	return { ok: true, message: 'Vercel disconnected. The token is deleted.' }
+}

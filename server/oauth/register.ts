@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { readRawBody, setCorsHeaders, sha256 } from '../../lib/oauth.js'
-import { withSentry } from '../../lib/sentry.js'
+import { readRawBody, setCorsHeaders, sha256 } from '../../lib/oauth'
+import { withSentry } from '../../lib/sentry'
 
 interface ClientRegistrationRequest {
 	redirect_uris?: unknown

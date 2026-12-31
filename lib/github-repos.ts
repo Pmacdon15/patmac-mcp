@@ -1,5 +1,5 @@
 const GITHUB_API_URL = 'https://api.github.com'
-const USER_AGENT = 'github-signed-commit-mcp/1.1.0'
+const USER_AGENT = 'patmac-mcp/1.1.0'
 
 interface RepoState {
 	full_name: string
@@ -39,7 +39,7 @@ export const GITHUB_REPO_TOOLS = [
 	{
 		name: 'archive_repository',
 		description:
-			'Archives a GitHub repository, making it read-only. Only call this when the user has explicitly asked to archive this exact repository. Reversible with unarchive_repository. Needs GITHUB_TOKEN with "Administration: Read and write" on the repository.',
+			'Archives a GitHub repository, making it read-only. Only call this when the user has explicitly asked to archive this exact repository. Reversible with unarchive_repository. Needs your connected GitHub account to have "Administration: Read and write" on the repository.',
 		annotations: {
 			title: 'Archive GitHub repository',
 			readOnlyHint: false,
@@ -52,7 +52,7 @@ export const GITHUB_REPO_TOOLS = [
 	{
 		name: 'unarchive_repository',
 		description:
-			'Unarchives a GitHub repository so it can be written to again. Only call this when the user has explicitly asked to unarchive this exact repository. Needs GITHUB_TOKEN with "Administration: Read and write" on the repository.',
+			'Unarchives a GitHub repository so it can be written to again. Only call this when the user has explicitly asked to unarchive this exact repository. Needs your connected GitHub account to have "Administration: Read and write" on the repository.',
 		annotations: {
 			title: 'Unarchive GitHub repository',
 			readOnlyHint: false,
@@ -67,6 +67,9 @@ export const GITHUB_REPO_TOOLS = [
 export const GITHUB_REPO_TOOL_NAMES: ReadonlySet<string> = new Set(
 	GITHUB_REPO_TOOLS.map((t) => t.name),
 )
+
+/** Named in error hints: every call runs on the user's own GitHub token. */
+const TOKEN_LABEL = 'Your connected GitHub account'
 
 async function githubRest<T>(
 	method: 'GET' | 'PATCH',
@@ -92,11 +95,9 @@ async function githubRest<T>(
 		const errorText = await response.text()
 		let hint = ''
 		if (response.status === 403) {
-			hint =
-				' GITHUB_TOKEN needs "Administration: Read and write" on this repository to archive or unarchive it.'
+			hint = ` ${TOKEN_LABEL} needs "Administration: Read and write" on this repository to archive or unarchive it.`
 		} else if (response.status === 404) {
-			hint =
-				' The repository was not found, or GITHUB_TOKEN cannot see it.'
+			hint = ` The repository was not found, or your connected GitHub account cannot see it.`
 		}
 		throw new Error(
 			`GitHub REST HTTP ${response.status}: ${errorText || response.statusText}.${hint}`,
@@ -118,6 +119,11 @@ export async function handleGithubRepoTool(
 }> {
 	if (!GITHUB_REPO_TOOL_NAMES.has(toolName)) {
 		throw new Error(`Unknown GitHub repository tool: ${toolName}`)
+	}
+	if (!token?.trim()) {
+		throw new Error(
+			'No GitHub account connected. Connect GitHub on the Connections page, then try again.',
+		)
 	}
 
 	const owner = requireString(args.owner, 'owner')

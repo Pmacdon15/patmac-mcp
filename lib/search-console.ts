@@ -1,24 +1,15 @@
 /*
  * Read-only Google Search Console tools.
  *
- * The server has one owner, so instead of signing each caller in to Google it
- * keeps one Google OAuth refresh token (GOOGLE_REFRESH_TOKEN) for the owner's
- * Google account, issued with the webmasters.readonly scope to the OAuth
- * client in GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET. Each call trades it for a
- * short-lived access token (cached until shortly before it expires), so the
- * tools see exactly the properties that Google account can see. Callers are
- * already authenticated by the MCP endpoint itself (MCP_AUTH_TOKEN / OAuth).
+ * Every call runs as the signed-in Clerk user: the MCP endpoint passes the
+ * Google access token of the account they connected to Clerk as
+ * `accessToken`, so the tools see only the properties that account can see.
+ * There is no server-wide Google account.
  */
 
-const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 const SEARCH_CONSOLE_API = 'https://searchconsole.googleapis.com'
-const USER_AGENT = 'github-signed-commit-mcp/1.1.0'
+const USER_AGENT = 'patmac-mcp/1.1.0'
 const REQUEST_TIMEOUT_MS = 30_000
-
-const SEARCH_CONSOLE_SCOPES = [
-	'https://www.googleapis.com/auth/webmasters.readonly',
-	'https://www.googleapis.com/auth/webmasters',
-]
 
 const DIMENSIONS = [
 	'date',
@@ -72,7 +63,7 @@ export const SEARCH_CONSOLE_TOOLS = [
 	{
 		name: 'search_console_list_sites',
 		description:
-			"Lists every Google Search Console property the owner's Google account can see, with its exact siteUrl and permission level. Call this first and pass siteUrl unchanged to the other search_console_* tools.",
+			'Lists every Google Search Console property your connected Google account can see, with its exact siteUrl and permission level. Call this first and pass siteUrl unchanged to the other search_console_* tools.',
 		annotations: { title: 'List Search Console sites', ...READ_ONLY },
 		inputSchema: {
 			type: 'object',
@@ -293,99 +284,25 @@ function requireHttpUrl(value: unknown, field: string): string {
 
 // ---------------------------------------------------------- Google access
 
-let cachedAccess: { token: string; expiresAt: number } | null = null
-
-/** Forgets the cached Google access token (used by tests). */
-export function resetSearchConsoleTokenCache() {
-	cachedAccess = null
+/**
+ * Whose Google account a call uses: the access token Clerk holds for the
+ * Google account the user connected (with the Search Console scope).
+ */
+export interface SearchConsoleContext {
+	accessToken: string
 }
 
-function googleCredentials() {
-	const clientId = process.env.GOOGLE_CLIENT_ID?.trim()
-	const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim()
-	const refreshToken = process.env.GOOGLE_REFRESH_TOKEN?.trim()
-	const missing = [
-		['GOOGLE_CLIENT_ID', clientId],
-		['GOOGLE_CLIENT_SECRET', clientSecret],
-		['GOOGLE_REFRESH_TOKEN', refreshToken],
-	]
-		.filter(([, value]) => !value)
-		.map(([name]) => name)
-	if (missing.length > 0) {
+async function searchConsole<T>(
+	ctx: SearchConsoleContext,
+	path: string,
+	body?: unknown,
+): Promise<T> {
+	const token = ctx.accessToken?.trim()
+	if (!token) {
 		throw new Error(
-			`Search Console is not configured: set ${missing.join(', ')} in the Vercel project's environment variables and redeploy.`,
+			'No Google account connected. Connect Google (with the Search Console scope) on the Connections page, then try again.',
 		)
 	}
-	return {
-		clientId: clientId as string,
-		clientSecret: clientSecret as string,
-		refreshToken: refreshToken as string,
-	}
-}
-
-async function googleAccessToken(now = Date.now()): Promise<string> {
-	if (cachedAccess && cachedAccess.expiresAt > now) {
-		return cachedAccess.token
-	}
-	const { clientId, clientSecret, refreshToken } = googleCredentials()
-	const response = await fetch(GOOGLE_TOKEN_URL, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/x-www-form-urlencoded',
-			Accept: 'application/json',
-			'User-Agent': USER_AGENT,
-		},
-		body: new URLSearchParams({
-			grant_type: 'refresh_token',
-			client_id: clientId,
-			client_secret: clientSecret,
-			refresh_token: refreshToken,
-		}).toString(),
-		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-	})
-	const json = (await response.json().catch(() => ({}))) as {
-		access_token?: string
-		expires_in?: number
-		scope?: string
-		error?: string
-		error_description?: string
-	}
-	if (!response.ok || !json.access_token) {
-		if (json.error === 'invalid_grant') {
-			throw new Error(
-				'Google refused GOOGLE_REFRESH_TOKEN (revoked or expired). Make a new refresh token with the webmasters.readonly scope and update the env var.',
-			)
-		}
-		if (json.error === 'invalid_client') {
-			throw new Error(
-				'Google refused GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET. Check they belong to the OAuth client that issued GOOGLE_REFRESH_TOKEN.',
-			)
-		}
-		throw new Error(
-			`Google token exchange failed (HTTP ${response.status}): ${json.error_description ?? json.error ?? response.statusText}`,
-		)
-	}
-	const scopes = (json.scope ?? '').split(/\s+/)
-	if (
-		json.scope !== undefined &&
-		!scopes.some((s) => SEARCH_CONSOLE_SCOPES.includes(s))
-	) {
-		throw new Error(
-			'GOOGLE_REFRESH_TOKEN has no Search Console scope. Make a new one with https://www.googleapis.com/auth/webmasters.readonly.',
-		)
-	}
-	const lifetime =
-		typeof json.expires_in === 'number' ? json.expires_in : 3600
-	cachedAccess = {
-		token: json.access_token,
-		// Refresh a minute early so a token never expires mid-call.
-		expiresAt: now + Math.max(0, lifetime - 60) * 1000,
-	}
-	return json.access_token
-}
-
-async function searchConsole<T>(path: string, body?: unknown): Promise<T> {
-	const token = await googleAccessToken()
 	const response = await fetch(`${SEARCH_CONSOLE_API}${path}`, {
 		method: body === undefined ? 'GET' : 'POST',
 		headers: {
@@ -403,11 +320,14 @@ async function searchConsole<T>(path: string, body?: unknown): Promise<T> {
 		error?: { message?: string }
 	}
 	if (!response.ok) {
-		if (response.status === 401) cachedAccess = null
-		const hint =
-			response.status === 403
-				? ' Check the siteUrl with search_console_list_sites: this Google account may not have access to that property.'
-				: ''
+		let hint = ''
+		if (response.status === 403) {
+			hint =
+				' Check the siteUrl with search_console_list_sites: this Google account may not have access to that property.'
+		} else if (response.status === 401) {
+			hint =
+				' Google refused your connected Google account; reconnect it (with the Search Console scope) and try again.'
+		}
 		throw new Error(
 			`Google Search Console HTTP ${response.status}: ${json.error?.message ?? response.statusText}.${hint}`,
 		)
@@ -434,8 +354,9 @@ export function defaultRange(now = new Date()) {
 
 type SiteEntry = { siteUrl: string; permissionLevel: string }
 
-async function listSites() {
+async function listSites(ctx: SearchConsoleContext) {
 	const { siteEntry = [] } = await searchConsole<{ siteEntry?: SiteEntry[] }>(
+		ctx,
 		'/webmasters/v3/sites',
 	)
 	const sites = [...siteEntry].sort((a, b) =>
@@ -452,7 +373,10 @@ type AnalyticsRow = {
 	position: number
 }
 
-async function searchAnalytics(args: Record<string, unknown>) {
+async function searchAnalytics(
+	ctx: SearchConsoleContext,
+	args: Record<string, unknown>,
+) {
 	const siteUrl = requireString(args.siteUrl, 'siteUrl')
 	const endDate =
 		optionalDate(args.endDate, 'endDate') ?? defaultRange().endDate
@@ -533,7 +457,7 @@ async function searchAnalytics(args: Record<string, unknown>) {
 	const { rows = [], responseAggregationType } = await searchConsole<{
 		rows?: AnalyticsRow[]
 		responseAggregationType?: string
-	}>(`${sitePath(siteUrl)}/searchAnalytics/query`, {
+	}>(ctx, `${sitePath(siteUrl)}/searchAnalytics/query`, {
 		startDate,
 		endDate,
 		dimensions,
@@ -579,13 +503,16 @@ async function searchAnalytics(args: Record<string, unknown>) {
 	}
 }
 
-async function inspectUrl(args: Record<string, unknown>) {
+async function inspectUrl(
+	ctx: SearchConsoleContext,
+	args: Record<string, unknown>,
+) {
 	const siteUrl = requireString(args.siteUrl, 'siteUrl')
 	const url = requireHttpUrl(args.url, 'url')
 	const languageCode = optionalString(args.languageCode, 'languageCode', 20)
 	const { inspectionResult } = await searchConsole<{
 		inspectionResult?: Record<string, unknown>
-	}>('/v1/urlInspection/index:inspect', {
+	}>(ctx, '/v1/urlInspection/index:inspect', {
 		inspectionUrl: url,
 		siteUrl,
 		languageCode,
@@ -593,7 +520,10 @@ async function inspectUrl(args: Record<string, unknown>) {
 	return { url, siteUrl, inspectionResult: inspectionResult ?? {} }
 }
 
-async function listSitemaps(args: Record<string, unknown>) {
+async function listSitemaps(
+	ctx: SearchConsoleContext,
+	args: Record<string, unknown>,
+) {
 	const siteUrl = requireString(args.siteUrl, 'siteUrl')
 	const sitemapIndex =
 		args.sitemapIndex === undefined || args.sitemapIndex === ''
@@ -604,23 +534,24 @@ async function listSitemaps(args: Record<string, unknown>) {
 		: ''
 	const { sitemap = [] } = await searchConsole<{
 		sitemap?: Array<Record<string, unknown>>
-	}>(`${sitePath(siteUrl)}/sitemaps${query}`)
+	}>(ctx, `${sitePath(siteUrl)}/sitemaps${query}`)
 	return { siteUrl, count: sitemap.length, sitemaps: sitemap }
 }
 
 export async function handleSearchConsoleTool(
 	toolName: string,
 	args: Record<string, unknown>,
+	ctx: SearchConsoleContext,
 ): Promise<unknown> {
 	switch (toolName) {
 		case 'search_console_list_sites':
-			return listSites()
+			return listSites(ctx)
 		case 'search_console_search_analytics':
-			return searchAnalytics(args)
+			return searchAnalytics(ctx, args)
 		case 'search_console_inspect_url':
-			return inspectUrl(args)
+			return inspectUrl(ctx, args)
 		case 'search_console_list_sitemaps':
-			return listSitemaps(args)
+			return listSitemaps(ctx, args)
 		default:
 			throw new Error(`Unknown Search Console tool: ${toolName}`)
 	}

@@ -20,7 +20,7 @@ import {
 	parseSentryRef,
 	resolveSentryIssue,
 	statusUpdateFor,
-} from '../lib/sentry-api.js'
+} from '../lib/sentry-api'
 
 const token = process.env.SENTRY_WRITE_TOKEN?.trim()
 if (!token) {

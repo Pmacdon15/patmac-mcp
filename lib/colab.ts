@@ -5,20 +5,15 @@
  * so MCP clients that cannot connect directly to it can manage Colab runtimes,
  * sessions, and Python execution through this server.
  *
- * Reuses the server's Google OAuth pattern from lib/search-console.ts:
- * - COLAB_CLIENT_ID (falls back to GOOGLE_CLIENT_ID)
- * - COLAB_CLIENT_SECRET (falls back to GOOGLE_CLIENT_SECRET)
- * - COLAB_REFRESH_TOKEN (falls back to GOOGLE_REFRESH_TOKEN)
- * - COLAB_QUOTA_PROJECT (required; sent as x-goog-user-project)
- *
- * The refresh token must include the https://www.googleapis.com/auth/colaboratory
- * scope, and colaboratory.googleapis.com must be enabled on COLAB_QUOTA_PROJECT.
+ * Every call runs as the signed-in Clerk user: the MCP endpoint passes the
+ * Google access token of the account they connected to Clerk (with the
+ * https://www.googleapis.com/auth/colaboratory scope) as `accessToken`.
+ * There is no server-wide Google account.
  */
 
-const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 const COLAB_MCP_URL = 'https://colaboratory.googleapis.com/mcp'
 const COLAB_SCOPE = 'https://www.googleapis.com/auth/colaboratory'
-const USER_AGENT = 'github-signed-commit-mcp/1.1.0'
+const USER_AGENT = 'patmac-mcp/1.1.0'
 // Stay just under vercel.json's maxDuration (30s) so timed-out calls return a
 // clean MCP error instead of hitting a hard platform kill.
 const REQUEST_TIMEOUT_MS = 28_000
@@ -60,7 +55,7 @@ export const COLAB_TOOLS = [
 	{
 		annotations: { ...READ_ONLY, title: 'Get Colab subscription' },
 		description:
-			"Gets the owner's Google Colab subscription tier (free, Pro, or Pro+).",
+			'Gets your Google Colab subscription tier (free, Pro, or Pro+).',
 		inputSchema: {
 			additionalProperties: false,
 			properties: {},
@@ -82,7 +77,7 @@ export const COLAB_TOOLS = [
 	{
 		annotations: { ...READ_ONLY, title: 'List Colab runtimes' },
 		description:
-			"Lists the owner's active Colab runtimes with their specs and connectionInfo. Check here for a runtime to reuse before calling colab_create_runtime.",
+			'Lists your active Colab runtimes with their specs and connectionInfo. Check here for a runtime to reuse before calling colab_create_runtime.',
 		inputSchema: {
 			additionalProperties: false,
 			properties: {},
@@ -248,115 +243,6 @@ function requireObject(value: unknown, field: string): Record<string, unknown> {
 	return value as Record<string, unknown>
 }
 
-// ---------------------------------------------------------- Google access
-
-let cachedAccess: { token: string; expiresAt: number } | null = null
-
-/** Forgets the cached Colab Google access token (used by tests). */
-export function resetColabTokenCache() {
-	cachedAccess = null
-}
-
-function colabCredentials() {
-	const clientId = (
-		process.env.COLAB_CLIENT_ID || process.env.GOOGLE_CLIENT_ID
-	)?.trim()
-	const clientSecret = (
-		process.env.COLAB_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET
-	)?.trim()
-	const refreshToken = (
-		process.env.COLAB_REFRESH_TOKEN || process.env.GOOGLE_REFRESH_TOKEN
-	)?.trim()
-	const quotaProject = process.env.COLAB_QUOTA_PROJECT?.trim()
-
-	const missing: string[] = []
-	if (!clientId) missing.push('COLAB_CLIENT_ID (or GOOGLE_CLIENT_ID)')
-	if (!clientSecret)
-		missing.push('COLAB_CLIENT_SECRET (or GOOGLE_CLIENT_SECRET)')
-	if (!refreshToken)
-		missing.push('COLAB_REFRESH_TOKEN (or GOOGLE_REFRESH_TOKEN)')
-	if (!quotaProject) missing.push('COLAB_QUOTA_PROJECT')
-
-	if (missing.length > 0) {
-		throw new Error(
-			`Google Colab is not configured: set ${missing.join(', ')} in the Vercel project's environment variables and redeploy.`,
-		)
-	}
-
-	return {
-		clientId: clientId as string,
-		clientSecret: clientSecret as string,
-		quotaProject: quotaProject as string,
-		refreshToken: refreshToken as string,
-	}
-}
-
-async function colabAccessToken(now = Date.now()): Promise<{
-	quotaProject: string
-	token: string
-}> {
-	const creds = colabCredentials()
-	if (cachedAccess && cachedAccess.expiresAt > now) {
-		return { quotaProject: creds.quotaProject, token: cachedAccess.token }
-	}
-
-	const response = await fetch(GOOGLE_TOKEN_URL, {
-		body: new URLSearchParams({
-			client_id: creds.clientId,
-			client_secret: creds.clientSecret,
-			grant_type: 'refresh_token',
-			refresh_token: creds.refreshToken,
-		}).toString(),
-		headers: {
-			Accept: 'application/json',
-			'Content-Type': 'application/x-www-form-urlencoded',
-			'User-Agent': USER_AGENT,
-		},
-		method: 'POST',
-		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-	})
-
-	const json = (await response.json().catch(() => ({}))) as {
-		access_token?: string
-		error?: string
-		error_description?: string
-		expires_in?: number
-		scope?: string
-	}
-
-	if (!response.ok || !json.access_token) {
-		if (json.error === 'invalid_grant') {
-			throw new Error(
-				`Google refused the Colab refresh token (revoked or expired). Issue a new refresh token with ${COLAB_SCOPE} and update COLAB_REFRESH_TOKEN (or GOOGLE_REFRESH_TOKEN).`,
-			)
-		}
-		if (json.error === 'invalid_client') {
-			throw new Error(
-				'Google refused the Colab OAuth client ID / secret. Check COLAB_CLIENT_ID / COLAB_CLIENT_SECRET (or GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET).',
-			)
-		}
-		throw new Error(
-			`Google token exchange failed (HTTP ${response.status}): ${json.error_description ?? json.error ?? response.statusText}`,
-		)
-	}
-
-	const scopes = (json.scope ?? '').split(/\s+/)
-	if (json.scope !== undefined && !scopes.includes(COLAB_SCOPE)) {
-		throw new Error(
-			`The Google refresh token is missing the Colab scope (${COLAB_SCOPE}). Re-authorize with that scope and update COLAB_REFRESH_TOKEN (or GOOGLE_REFRESH_TOKEN).`,
-		)
-	}
-
-	const lifetime =
-		typeof json.expires_in === 'number' ? json.expires_in : 3600
-	cachedAccess = {
-		// Refresh a minute early so a token never expires mid-call.
-		expiresAt: now + Math.max(0, lifetime - 60) * 1000,
-		token: json.access_token,
-	}
-	return { quotaProject: creds.quotaProject, token: json.access_token }
-}
-
 // --------------------------------------------------------- MCP RPC client
 
 interface UpstreamContentItem {
@@ -422,11 +308,25 @@ function unwrapToolResult(result: UpstreamRpcResponse['result']): unknown {
 	return result
 }
 
+/**
+ * Whose Google account a call uses: the access token Clerk holds for the
+ * Google account the user connected (with the Colab scope).
+ */
+export interface ColabContext {
+	accessToken: string
+}
+
 async function callColabMcp(
 	upstreamTool: string,
 	args: Record<string, unknown>,
+	ctx: ColabContext,
 ): Promise<unknown> {
-	const { quotaProject, token } = await colabAccessToken()
+	const token = ctx.accessToken?.trim()
+	if (!token) {
+		throw new Error(
+			`No Google account connected. Connect Google (allowing ${COLAB_SCOPE}) on the Connections page, then try again.`,
+		)
+	}
 	const response = await fetch(COLAB_MCP_URL, {
 		body: JSON.stringify({
 			id: 1,
@@ -442,7 +342,6 @@ async function callColabMcp(
 			Authorization: `Bearer ${token}`,
 			'Content-Type': 'application/json',
 			'User-Agent': USER_AGENT,
-			'x-goog-user-project': quotaProject,
 		},
 		method: 'POST',
 		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -450,7 +349,6 @@ async function callColabMcp(
 
 	const raw = await response.text()
 	if (!response.ok) {
-		if (response.status === 401) cachedAccess = null
 		let detail = raw.trim() || response.statusText
 		try {
 			const parsed = JSON.parse(raw) as {
@@ -462,10 +360,10 @@ async function callColabMcp(
 		} catch {
 			// Keep raw text when response is not JSON.
 		}
-		const hint =
-			response.status === 403
-				? ` Check that colaboratory.googleapis.com is enabled on ${quotaProject} and the refresh token includes ${COLAB_SCOPE}.`
-				: ''
+		let hint = ''
+		if (response.status === 401 || response.status === 403) {
+			hint = ` Your connected Google account may not allow Colab access. Reconnect Google and allow ${COLAB_SCOPE}.`
+		}
 		throw new Error(
 			`Google Colab MCP HTTP ${response.status}: ${detail}.${hint}`,
 		)
@@ -488,50 +386,55 @@ async function callColabMcp(
 export async function handleColabTool(
 	toolName: string,
 	args: Record<string, unknown>,
+	ctx: ColabContext,
 ): Promise<unknown> {
+	const callColab = (
+		upstreamTool: string,
+		upstreamArgs: Record<string, unknown>,
+	) => callColabMcp(upstreamTool, upstreamArgs, ctx)
 	switch (toolName) {
 		case 'colab_get_subscription':
-			return callColabMcp('get_subscription', {})
+			return callColab('get_subscription', {})
 
 		case 'colab_list_runtime_specs':
-			return callColabMcp('list_runtime_specs', {})
+			return callColab('list_runtime_specs', {})
 
 		case 'colab_list_runtimes':
-			return callColabMcp('list_runtimes', {})
+			return callColab('list_runtimes', {})
 
 		case 'colab_get_runtime':
-			return callColabMcp('get_runtime', {
+			return callColab('get_runtime', {
 				name: requireString(args.runtime, 'runtime'),
 			})
 
 		case 'colab_create_runtime': {
 			const requestId = optionalString(args.requestId, 'requestId', 128)
-			return callColabMcp('create_runtime', {
+			return callColab('create_runtime', {
 				...(requestId ? { requestId } : {}),
 				runtime: requireObject(args.runtime, 'runtime'),
 			})
 		}
 
 		case 'colab_delete_runtime':
-			return callColabMcp('delete_runtime', {
+			return callColab('delete_runtime', {
 				name: requireString(args.runtime, 'runtime'),
 			})
 
 		case 'colab_list_sessions':
-			return callColabMcp('list_sessions', {
+			return callColab('list_sessions', {
 				parent: requireString(args.runtime, 'runtime'),
 			})
 
 		case 'colab_create_session': {
 			const sessionId = optionalString(args.sessionId, 'sessionId', 256)
-			return callColabMcp('create_session', {
+			return callColab('create_session', {
 				parent: requireString(args.runtime, 'runtime'),
 				...(sessionId ? { sessionId } : {}),
 			})
 		}
 
 		case 'colab_delete_session':
-			return callColabMcp('delete_session', {
+			return callColab('delete_session', {
 				name: requireString(args.session, 'session'),
 			})
 
@@ -554,7 +457,7 @@ export async function handleColabTool(
 				'executionId',
 				128,
 			)
-			return callColabMcp('execute_code', {
+			return callColab('execute_code', {
 				code,
 				...(executionId ? { executionId } : {}),
 				...(hasSession

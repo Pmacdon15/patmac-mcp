@@ -17,7 +17,7 @@ import {
 	createSentryRequest,
 	resolveSentryIssue,
 	type SentryIssue,
-} from '../lib/sentry-api.js'
+} from '../lib/sentry-api'
 
 const repo = process.env.GITHUB_REPOSITORY?.trim()
 const ref = process.env.GITHUB_REF_NAME?.trim()

@@ -9,7 +9,7 @@ import {
 	SentryApiError,
 	sentryApiBase,
 	statusUpdateFor,
-} from '../lib/sentry-api.js'
+} from '../lib/sentry-api'
 
 function fakeFetch(status: number, body = '') {
 	return vi.fn(
