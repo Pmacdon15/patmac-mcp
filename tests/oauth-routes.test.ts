@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { base64UrlEncode, signToken, verifyToken } from '../lib/oauth'
+import {
+	base64UrlEncode,
+	signToken,
+	verifyClientId,
+	verifyToken,
+} from '../lib/oauth'
 import { type ClerkApproval, getSubscriberFeatures } from '../lib/subscriber'
 import authorizationServerHandler from '../server/oauth/authorization-server'
 import authorizeHandler from '../server/oauth/authorize'
@@ -149,9 +154,12 @@ describe('api/oauth/*', () => {
 				redirect_uris: ['https://gemini.google.com/callback'],
 				token_endpoint_auth_method: 'none',
 			})
-			expect((ok.state.body as { client_id: string }).client_id).toMatch(
-				/^mcp-/,
-			)
+			const clientId = (ok.state.body as { client_id: string }).client_id
+			expect(clientId).toMatch(/^mcp_[\w-]+\.[\w-]+$/)
+			expect(verifyClientId(clientId, AUTH_SECRET)).toEqual({
+				name: 'Gemini',
+				redirect_uris: ['https://gemini.google.com/callback'],
+			})
 		})
 	})
 
@@ -186,7 +194,9 @@ describe('api/oauth/*', () => {
 			)
 			expect(ok.state.statusCode).toBe(200)
 			expect(ok.state.headers['content-type']).toContain('text/html')
-			expect(String(ok.state.body)).toContain('Gemini &lt;Test&gt;')
+			expect(String(ok.state.body)).toContain(
+				'Gemini &lt;Test&gt; wants to connect to Patmac MCP',
+			)
 			expect(String(ok.state.body)).toContain(
 				'Sign in or create an account',
 			)

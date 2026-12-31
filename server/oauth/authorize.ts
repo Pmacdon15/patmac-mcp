@@ -2,10 +2,14 @@ import type { VercelRequest, VercelResponse } from '@vercel/node'
 import {
 	escapeHtml,
 	getBaseUrl,
+	isSignedClientIdFormat,
+	nameFromRedirectUri,
 	parseFlexibleBody,
 	type SignedTokenPayload,
+	sanitizeClientName,
 	setCorsHeaders,
 	signToken,
+	verifyClientId,
 	verifyToken,
 } from '../../lib/oauth'
 import { withSentry } from '../../lib/sentry'
@@ -54,6 +58,20 @@ function redirectHost(uri: string): string {
 	} catch {
 		return ''
 	}
+}
+
+/**
+ * The name shown on the approval page: the name signed into the client_id at
+ * registration, else the client_name the request carries, else one worked out
+ * from where the redirect goes. Never the raw client_id.
+ */
+function displayClientName(params: AuthFormParams, secret: string): string {
+	return (
+		verifyClientId(params.client_id, secret)?.name ||
+		sanitizeClientName(params.client_name) ||
+		nameFromRedirectUri(params.redirect_uri) ||
+		'An app'
+	)
 }
 
 /**
@@ -155,12 +173,11 @@ const SIGN_IN_UNAVAILABLE = `<section class="subscriber">
 
 function renderApprovalHtml(
 	params: AuthFormParams,
+	clientName: string,
 	errorMessage: string | undefined,
 	clerk: ClerkPageContext | undefined,
 ): string {
-	const displayClient = escapeHtml(
-		params.client_name || params.client_id || 'MCP Client',
-	)
+	const displayClient = escapeHtml(clientName)
 	const displayScopes = escapeHtml(params.scope || DEFAULT_SCOPE)
 	const errorBlock = errorMessage
 		? `<div class="error" role="alert">${escapeHtml(errorMessage)}</div>`
@@ -240,6 +257,11 @@ function renderApprovalHtml(
     }
     .meta div + div { margin-top: 0.35rem; }
     .label-key { color: var(--muted); }
+    .client-id {
+      font-size: 0.75rem;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
     .error {
       background: var(--danger-bg);
       border: 1px solid var(--danger-border);
@@ -280,12 +302,12 @@ function renderApprovalHtml(
 </head>
 <body>
   <main class="card">
-    <h1>Authorize MCP Access</h1>
-    <p><strong>${displayClient}</strong> is requesting access to your Patmac MCP account.</p>
+    <h1>${displayClient} wants to connect to Patmac MCP</h1>
+    <p>Approving lets it use the Patmac MCP tools your plan includes, on your behalf.</p>
     <div class="meta">
-      <div><span class="label-key">Client ID:</span> ${escapeHtml(params.client_id || 'unknown')}</div>
       <div><span class="label-key">Sends you back to:</span> ${escapeHtml(redirectHost(params.redirect_uri) || 'unknown')}</div>
       <div><span class="label-key">Scopes:</span> ${displayScopes}</div>
+      <div class="client-id"><span class="label-key">Client ID:</span> ${escapeHtml(params.client_id || 'unknown')}</div>
     </div>
     ${errorBlock}
     ${clerk ? renderAccountSection(params, clerk) : SIGN_IN_UNAVAILABLE}
@@ -350,6 +372,7 @@ function sendApprovalPage(
 		.send(
 			renderApprovalHtml(
 				params,
+				displayClientName(params, secret),
 				errorMessage,
 				clerkPageContext(req, params, approval, secret),
 			),
@@ -424,9 +447,21 @@ function redirectWithCode(
 	return res.status(302).end()
 }
 
-function paramsProblem(params: AuthFormParams): string | null {
+function paramsProblem(params: AuthFormParams, secret: string): string | null {
 	if (!params.redirect_uri || !isAllowedRedirectUri(params.redirect_uri)) {
 		return 'A valid https:// (or localhost http://) redirect_uri is required.'
+	}
+	// A signed client_id names the redirect_uris it was registered with, so a
+	// redirect anywhere else is refused. (Legacy `mcp-<hash>` ids, and signed
+	// ids that don't verify, carry no registration to bind to.)
+	if (isSignedClientIdFormat(params.client_id)) {
+		const registered = verifyClientId(params.client_id, secret)
+		if (
+			registered &&
+			!registered.redirect_uris.includes(params.redirect_uri)
+		) {
+			return 'redirect_uri is not one this client registered.'
+		}
 	}
 	return pkceError(params)
 }
@@ -469,7 +504,7 @@ async function handler(
 			client_name: getQueryString(req.query.client_name),
 		}
 
-		const problem = paramsProblem(params)
+		const problem = paramsProblem(params, secret)
 		if (problem) {
 			return res.status(400).json({
 				error: 'invalid_request',
@@ -504,7 +539,7 @@ async function handler(
 			client_name: body.client_name ?? '',
 		}
 
-		const problem = paramsProblem(params)
+		const problem = paramsProblem(params, secret)
 		if (problem) {
 			return res.status(400).json({
 				error: 'invalid_request',

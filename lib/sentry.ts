@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/node'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
+import { after } from 'next/server'
 
 /*
  * Sentry for the Vercel functions: errors, tracing and logs.
@@ -7,9 +8,12 @@ import type { VercelRequest, VercelResponse } from '@vercel/node'
  * Nothing is sent unless SENTRY_DSN is set, so local dev and deployments
  * without the variable behave exactly as before.
  *
- * Import this module before anything else in each api/ handler so Sentry
+ * Import this module before anything else in each server/ handler so Sentry
  * is initialized before other modules (and global fetch) are used.
  */
+
+/** How long a flush may wait for Sentry's ingest after a response. */
+export const FLUSH_TIMEOUT_MS = 2000
 
 const dsn = process.env.SENTRY_DSN?.trim()
 
@@ -41,6 +45,17 @@ if (dsn) {
 			stackFrameVariables: false,
 		},
 		beforeSend: scrubEvent,
+		integrations: [
+			Sentry.httpIntegration({
+				// withSentry already makes one transaction per handled request.
+				// Sentry's own incoming-request spans doubled every MCP call and
+				// also traced Vercel's internal /_vercel/ping health checks
+				// (2,855 of them in 14 days, more than all MCP calls together).
+				disableIncomingRequestSpans: true,
+				// Release-health sessions mean nothing for short-lived functions.
+				sessions: false,
+			}),
+		],
 	})
 }
 
@@ -79,8 +94,31 @@ type Handler<Extra extends unknown[] = []> = (
 ) => unknown | Promise<unknown>
 
 /**
+ * Sends what Sentry has queued without holding up the response.
+ *
+ * Inside a Next.js request the flush runs through `after()`, which Vercel
+ * keeps alive (waitUntil) until it finishes, so the client gets its answer
+ * straight away instead of waiting up to FLUSH_TIMEOUT_MS on Sentry's
+ * ingest. Outside a request scope (tests, scripts) it flushes inline. A
+ * flush never throws.
+ */
+export function flushAfterResponse(): Promise<void> {
+	const flush = () =>
+		Sentry.flush(FLUSH_TIMEOUT_MS).then(
+			() => undefined,
+			() => undefined,
+		)
+	try {
+		after(flush)
+		return Promise.resolve()
+	} catch {
+		return flush()
+	}
+}
+
+/**
  * Wraps a Vercel handler in a Sentry span, reports anything it throws
- * (and 5xx responses) and flushes before the function is frozen.
+ * (and 5xx responses) and flushes once the response is sent.
  */
 export function withSentry<Extra extends unknown[] = []>(
 	name: string,
@@ -139,7 +177,7 @@ export function withSentry<Extra extends unknown[] = []>(
 			}
 			return undefined
 		} finally {
-			await Sentry.flush(2000)
+			await flushAfterResponse()
 		}
 	}
 }

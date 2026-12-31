@@ -13,10 +13,20 @@ const sentryMock = vi.hoisted(() => {
 			cb(span),
 		),
 		logger: { warn: vi.fn() },
+		httpIntegration: vi.fn((opts: unknown) => ({ name: 'Http', opts })),
 	}
 })
 
+// next/server's after() throws outside a Next.js request scope, as it does
+// in tests by default; individual tests make it queue the task instead.
+const nextMock = vi.hoisted(() => ({
+	after: vi.fn((_task: () => unknown): void => {
+		throw new Error('`after` was called outside a request scope.')
+	}),
+}))
+
 vi.mock('@sentry/node', () => sentryMock)
+vi.mock('next/server', () => nextMock)
 
 type SentryModule = typeof import('../lib/sentry')
 
@@ -101,6 +111,19 @@ describe('lib/sentry', () => {
 					mcp: { inputs: false, outputs: false },
 				},
 			})
+			expect(sentryMock.httpIntegration).toHaveBeenCalledWith({
+				disableIncomingRequestSpans: true,
+				sessions: false,
+			})
+			expect(opts.integrations).toEqual([
+				{
+					name: 'Http',
+					opts: {
+						disableIncomingRequestSpans: true,
+						sessions: false,
+					},
+				},
+			])
 		})
 
 		it.each([
@@ -258,6 +281,39 @@ describe('lib/sentry', () => {
 			await wrapped(req(), res as unknown as VercelResponse)
 			expect(res.statusCode).toBe(200)
 			expect(res.body).toEqual({ ok: true })
+		})
+
+		it('flushes after the response inside a Next.js request', async () => {
+			const mod = await loadSentry({ SENTRY_DSN: DSN })
+			const queued: Array<() => unknown> = []
+			nextMock.after.mockImplementationOnce((task) => {
+				queued.push(task)
+			})
+			const wrapped = mod.withSentry('mcp', (_req, r) => {
+				r.status(200).json({ ok: true })
+			})
+			await wrapped(req(), mockRes() as unknown as VercelResponse)
+			// The handler returned without waiting on Sentry's ingest.
+			expect(sentryMock.flush).not.toHaveBeenCalled()
+			expect(queued).toHaveLength(1)
+			await queued[0]()
+			expect(sentryMock.flush).toHaveBeenCalledWith(mod.FLUSH_TIMEOUT_MS)
+		})
+
+		it('flushes inline outside a request scope and never throws', async () => {
+			const mod = await loadSentry({ SENTRY_DSN: DSN })
+			sentryMock.flush.mockRejectedValueOnce(new Error('ingest down'))
+			await expect(mod.flushAfterResponse()).resolves.toBeUndefined()
+			expect(sentryMock.flush).toHaveBeenCalledWith(2000)
+		})
+
+		it('a failed flush does not fail the request', async () => {
+			const mod = await loadSentry({ SENTRY_DSN: DSN })
+			sentryMock.flush.mockRejectedValueOnce(new Error('ingest down'))
+			const wrapped = mod.withSentry('mcp', () => 'ok')
+			await expect(
+				wrapped(req(), mockRes() as unknown as VercelResponse),
+			).resolves.toBe('ok')
 		})
 
 		it('captureError forwards tags when given', async () => {

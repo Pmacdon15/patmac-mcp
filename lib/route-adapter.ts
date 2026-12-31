@@ -45,6 +45,19 @@ export async function toNodeRequest(request: Request): Promise<VercelRequest> {
 	}) as unknown as VercelRequest
 }
 
+/**
+ * Headers the platform sets itself. A handler-set length or transfer
+ * encoding that disagrees with the body the Web Response really carries
+ * makes the proxy in front of the function drop the response, so they never
+ * pass through.
+ */
+const HOP_BY_HOP_HEADERS = new Set([
+	'connection',
+	'content-length',
+	'keep-alive',
+	'transfer-encoding',
+])
+
 interface CapturedResponse {
 	res: VercelResponse
 	toResponse: () => Response
@@ -130,23 +143,58 @@ export function createNodeResponse(): CapturedResponse {
 					: typeof body === 'string'
 						? body
 						: new Uint8Array(body)
+			const outgoing = new Headers()
+			for (const [name, value] of headers) {
+				if (!HOP_BY_HOP_HEADERS.has(name)) outgoing.set(name, value)
+			}
 			return new Response(payload, {
 				status: statusCode,
-				headers: Object.fromEntries(headers),
+				headers: outgoing,
 			})
 		},
 	}
 }
 
-/** Runs a Node-style handler for a Web `Request` and returns a Web `Response`. */
+/**
+ * Next.js and React signal control flow (redirects, dynamic usage, postpone)
+ * by throwing objects that carry a `digest` or a React `$$typeof`. Those must
+ * reach Next.js untouched.
+ */
+function isFrameworkSignal(err: unknown): boolean {
+	return (
+		typeof err === 'object' &&
+		err !== null &&
+		('digest' in err || '$$typeof' in err)
+	)
+}
+
+/**
+ * Runs a Node-style handler for a Web `Request` and returns a Web `Response`.
+ *
+ * It always answers: if the handler throws before it has sent anything, the
+ * client gets a JSON 500 (what the handlers send for their own errors)
+ * rather than Next.js's HTML error page; if it throws after sending, what it
+ * sent stands.
+ */
 export async function runNodeHandler<Extra extends unknown[]>(
 	handler: NodeStyleHandler<Extra>,
 	request: Request,
 	...extra: Extra
 ): Promise<Response> {
-	const req = await toNodeRequest(request)
 	const { res, toResponse } = createNodeResponse()
-	await handler(req, res, ...extra)
+	try {
+		const req = await toNodeRequest(request)
+		await handler(req, res, ...extra)
+	} catch (err) {
+		if (isFrameworkSignal(err)) throw err
+		console.error('Route handler failed:', err)
+		if (!res.headersSent) {
+			res.status(500).json({
+				error: 'server_error',
+				error_description: 'Internal server error.',
+			})
+		}
+	}
 	return toResponse()
 }
 
