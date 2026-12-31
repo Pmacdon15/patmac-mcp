@@ -3,7 +3,12 @@
 import { auth } from '@clerk/nextjs/server'
 import { refresh } from 'next/cache'
 import { clerkEnabled } from '@/lib/clerk-config'
-import { deleteVercelToken, saveVercelToken } from '@/lib/connections'
+import {
+	deleteClerkPlatformKey,
+	deleteVercelToken,
+	saveClerkPlatformKey,
+	saveVercelToken,
+} from '@/lib/connections'
 import { SERVICES } from '@/lib/services'
 
 export interface VercelFormState {
@@ -67,4 +72,45 @@ export async function deleteVercelTokenAction(
 
 	refresh()
 	return { ok: true, message: 'Vercel disconnected. The token is deleted.' }
+}
+
+/** Checks the pasted Clerk Platform API key with Clerk, then stores it encrypted. */
+export async function saveClerkKeyAction(
+	_previous: VercelFormState,
+	formData: FormData,
+): Promise<VercelFormState> {
+	if (!clerkEnabled) return SIGNED_OUT
+	const { userId, has } = await auth()
+	if (!userId) return SIGNED_OUT
+	if (!has({ feature: SERVICES.clerk.feature })) {
+		return {
+			ok: false,
+			message:
+				"Clerk isn't in your plan yet. Subscribe on the pricing page first.",
+		}
+	}
+
+	const result = await saveClerkPlatformKey(userId, {
+		key: field(formData, 'key'),
+	})
+	if (!result.ok) return { ok: false, message: result.error }
+
+	refresh()
+	return { ok: true, message: `Clerk connected: ${result.label}.` }
+}
+
+/** Deletes the stored Clerk Platform API key. */
+export async function deleteClerkKeyAction(
+	_previous: VercelFormState,
+	_formData: FormData,
+): Promise<VercelFormState> {
+	if (!clerkEnabled) return SIGNED_OUT
+	const { userId } = await auth()
+	if (!userId) return SIGNED_OUT
+
+	const result = await deleteClerkPlatformKey(userId)
+	if (!result.ok) return { ok: false, message: result.error }
+
+	refresh()
+	return { ok: true, message: 'Clerk disconnected. The key is deleted.' }
 }

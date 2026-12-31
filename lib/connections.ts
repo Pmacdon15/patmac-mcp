@@ -1,4 +1,5 @@
 import 'server-only'
+import { getClerkPlatformConnection } from './clerk-platform-keys'
 import {
 	SERVICE_IDS,
 	SERVICES,
@@ -8,6 +9,16 @@ import {
 import { getClerkClient, getSubscriberFeatures } from './subscriber'
 import { getVercelConnection } from './vercel-tokens'
 
+export type {
+	ClerkPlatformConnection,
+	DeleteClerkPlatformKeyResult,
+	SaveClerkPlatformKeyResult,
+} from './clerk-platform-keys'
+export {
+	deleteClerkPlatformKey,
+	getClerkPlatformConnection,
+	saveClerkPlatformKey,
+} from './clerk-platform-keys'
 export type {
 	DeleteVercelTokenResult,
 	SaveVercelTokenResult,
@@ -96,10 +107,11 @@ export async function getConnectionsOverview(
 	userId: string,
 	features?: ServiceFeatures,
 ): Promise<ConnectionsOverview> {
-	const [unlocked, accounts, vercel] = await Promise.all([
+	const [unlocked, accounts, vercel, clerk] = await Promise.all([
 		features ? Promise.resolve(features) : getSubscriberFeatures(userId),
 		externalAccounts(userId),
 		getVercelConnection(userId),
+		getClerkPlatformConnection(userId),
 	])
 
 	const overview = {} as ConnectionsOverview
@@ -116,11 +128,12 @@ export async function getConnectionsOverview(
 			continue
 		}
 		if (service === 'clerk') {
-			// Placeholder until the Clerk Platform API key store lands.
 			overview[service] = {
 				unlocked: unlocked[service] === true,
-				connected: false,
-				detail: null,
+				connected: clerk.connected,
+				detail: clerk.connected
+					? (clerk.label ?? 'Clerk Platform API key')
+					: null,
 			}
 			continue
 		}
