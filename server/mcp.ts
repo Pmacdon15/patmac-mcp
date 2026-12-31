@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { getClerkPlatformKeyForUser } from '../lib/clerk-platform-keys'
 import { CLERK_TOOLS, handleClerkTool } from '../lib/clerk-tools'
-import { COLAB_TOOLS, handleColabTool } from '../lib/colab'
+import { COLAB_TOOLS, ColabRateLimitError, handleColabTool } from '../lib/colab'
 import {
 	ENV_DIFF_TOOL_NAMES,
 	ENV_DIFF_TOOLS,
@@ -701,7 +701,12 @@ function toolFailure(
 	// A token missing permissions is a configuration problem that the tool
 	// now explains to the caller; it is still logged below, but not reported
 	// to Sentry as an unhandled bug.
-	if (!(err instanceof GithubPermissionError)) {
+	// Likewise a Colab quota (HTTP 429) is Google's per-user limit, and the
+	// message already tells the caller to wait and retry.
+	if (
+		!(err instanceof GithubPermissionError) &&
+		!(err instanceof ColabRateLimitError)
+	) {
 		captureError(err, { 'mcp.tool.name': toolName })
 	}
 	Sentry.logger.warn('MCP tool call failed', {

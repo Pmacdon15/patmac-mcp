@@ -3,6 +3,7 @@ import {
 	COLAB_TOOL_NAMES,
 	COLAB_TOOLS,
 	type ColabContext,
+	ColabRateLimitError,
 	handleColabTool,
 } from '../lib/colab'
 import { makeFetchResponse } from './helpers'
@@ -350,6 +351,26 @@ describe('lib/colab', () => {
 		await expect(callColab('colab_get_subscription', {})).rejects.toThrow(
 			/Kernel crashed/,
 		)
+	})
+
+	it('explains a 429 quota error with a typed, readable message', async () => {
+		vi.mocked(fetch).mockResolvedValueOnce(
+			new Response(
+				'event: message\ndata: {"id":1,"jsonrpc":"2.0","result":{"content":[{"text":"Quota exceeded for Execute Code requests per minute.","type":"text"}],"isError":true}}\n\n',
+				{
+					headers: { 'content-type': 'text/event-stream' },
+					status: 429,
+				},
+			),
+		)
+		const err = await callColab('colab_get_subscription', {}).catch(
+			(e: Error) => e,
+		)
+		expect(err).toBeInstanceOf(ColabRateLimitError)
+		expect(String(err)).toContain('rate limit reached (HTTP 429)')
+		expect(String(err)).toContain('Quota exceeded for Execute Code')
+		expect(String(err)).not.toContain('event: message')
+		expect(String(err)).toContain('try again')
 	})
 
 	it('requires runtimeSpec and explains upstream 400 payload errors', async () => {
