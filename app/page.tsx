@@ -1,194 +1,371 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { CopyUrl } from '@/components/copy-url'
-import { MCP_URL } from '@/components/site-config'
+import { Jack } from '@/components/jack'
+import { PatchDiagram } from '@/components/patch-diagram'
+import { SERVICE_DETAILS } from '@/components/service-details'
+import {
+	CONNECTIONS_PATH,
+	MCP_URL,
+	REPO_URL,
+	VERCEL_TOKENS_URL,
+} from '@/components/site-config'
+import { buttonPrimary, container, textLink } from '@/components/ui'
+import { SERVICE_IDS, SERVICES } from '@/lib/services'
 
 export const metadata: Metadata = {
 	title: {
-		absolute:
-			'Patmac MCP: Verified GitHub commits and Search Console for your AI app',
+		absolute: 'Patmac MCP: patch your AI app into your own accounts',
 	},
 	description:
-		'Connect your GitHub and Google accounts once, add one URL to your AI app, and let it make Verified commits, archive repositories and read Search Console.',
+		'One remote MCP URL for your AI app: Verified GitHub commits, Vercel projects and DNS, read-only Search Console and Google Colab, all acting as you with the least access each needs.',
 }
+
+const tape = [
+	'commit_signed_files',
+	'get_branch_head',
+	'vercel_add_env_var',
+	'vercel_create_dns_record',
+	'vercel_get_deployment_logs',
+	'search_console_search_analytics',
+	'search_console_inspect_url',
+	'colab_create_runtime',
+	'colab_execute_code',
+	'archive_repository',
+]
 
 const steps = [
 	{
+		n: '01',
 		title: 'Subscribe',
-		body: 'Pick a plan on the pricing page and sign in.',
+		body: 'Pick the plan on the pricing page and sign in. One plan, every service.',
+		href: '/pricing' as const,
+		cta: 'Pricing',
 	},
 	{
-		title: 'Connect GitHub and Google',
-		body: 'On your account page, connect your own GitHub and Google accounts. The tools act as you, on your repositories and sites.',
+		n: '02',
+		title: 'Connect your accounts',
+		body: 'On Connections, sign in with GitHub and Google and paste a Vercel token. Connect only the services you want.',
+		href: CONNECTIONS_PATH,
+		cta: 'Connections',
 	},
 	{
-		title: 'Add the MCP URL to your AI app',
-		body: 'Add the URL below as a custom connector, then approve it on the sign-in page that opens.',
+		n: '03',
+		title: 'Add the URL to your AI app',
+		body: 'Add the MCP URL as a custom connector, then approve it on the page that opens. Ask away.',
+		href: null,
+		cta: null,
 	},
 ]
 
-const toolGroups = [
+const security = [
 	{
-		name: 'GitHub',
-		tools: [
-			{
-				name: 'Signed commits',
-				body: 'Commit one or more files to a branch. GitHub marks each commit Verified.',
-			},
-			{
-				name: 'Branch head',
-				body: 'Read the latest commit on a branch before committing on top of it.',
-			},
-			{
-				name: 'Archive and unarchive',
-				body: 'Archive old repositories, or bring one back.',
-			},
-		],
+		title: 'Your own accounts, nobody else’s',
+		body: 'Every tool acts as you, through accounts you connect yourself, on things you can already reach. The server never uses one subscriber’s access for another, or the owner’s for you.',
 	},
 	{
-		name: 'Google Search Console',
-		note: 'Read-only',
-		tools: [
-			{ name: 'Sites', body: 'List the sites you have access to.' },
-			{
-				name: 'Search analytics',
-				body: 'Clicks, impressions, CTR and position by query, page, country or date.',
-			},
-			{
-				name: 'URL inspection',
-				body: 'Check whether a page is indexed and why not.',
-			},
-			{
-				name: 'Sitemaps',
-				body: 'See submitted sitemaps and their status.',
-			},
-		],
+		title: 'The least access that works',
+		body: 'GitHub asks for the repo scope. Google asks for read-only Search Console and the Colab scope, each only when you connect that service. Vercel gets a token you create, scoped to one team, with an expiry you pick.',
+	},
+	{
+		title: 'Encrypted, and never shown',
+		body: 'Vercel tokens are encrypted before they’re stored. GitHub and Google tokens stay with Clerk, the sign-in provider, and are fetched only for the call that needs them. No token is ever displayed, to you after saving or to the person who runs the service.',
+	},
+	{
+		title: 'Unplug any time',
+		body: 'Disconnect any account on the Connections page and its tools stop at once. You can also revoke access from GitHub, Google or Vercel directly.',
+	},
+	{
+		title: 'Checked on every call',
+		body: 'Each service is its own feature of your plan, and the server checks it on every tool call, not just at sign-in.',
+	},
+	{
+		title: 'Open source',
+		body: 'The code that does all this is public, so you can read exactly what each tool sends.',
 	},
 ]
 
 const faqs = [
 	{
-		q: 'Which AI apps work with it?',
-		a: 'Any app that supports remote MCP servers with OAuth sign-in, such as custom connectors in Claude.',
+		q: 'Which AI apps does it work with?',
+		a: 'Any app that supports remote MCP servers with OAuth sign-in, such as custom connectors in Claude. You add one URL and approve it once.',
 	},
 	{
-		q: 'What access does it need?',
-		a: 'Your GitHub account, to commit to and archive repositories you already have access to, and read-only access to your Google Search Console data. You connect both yourself on your account page and can disconnect them there at any time.',
+		q: 'Do I need a token from every service?',
+		a: 'Only from Vercel. GitHub and Google connect with their normal sign-in, asking for just the scopes listed above. For Vercel you paste a token you create yourself; scope it to one team and give it an expiry.',
+	},
+	{
+		q: 'Can it do anything I can’t?',
+		a: 'No. It works with your permissions on your accounts. If you can’t push to a repository or see a Search Console property, neither can your AI app.',
+	},
+	{
+		q: 'Why are GitHub commits Verified?',
+		a: 'Commits go through GitHub’s own API as you, so GitHub signs them and shows the Verified badge, without you managing signing keys.',
+	},
+	{
+		q: 'What happens if I cancel?',
+		a: 'The tools stop working when your plan ends. Your connections stay until you disconnect them on the Connections page, so you can remove them whenever you like.',
 	},
 	{
 		q: 'How do I cancel?',
-		a: 'Open your account page and use the Billing tab.',
+		a: 'Open Account and use the Billing tab.',
 	},
 ]
+
+function SectionHead({
+	n,
+	title,
+	children,
+}: {
+	n: string
+	title: string
+	children?: React.ReactNode
+}) {
+	return (
+		<div className="md:col-span-4 lg:col-span-3">
+			<p className="font-display text-7xl text-(--accent-text) sm:text-8xl">
+				{n}
+			</p>
+			<h2 className="font-display mt-3 text-3xl sm:text-4xl">{title}</h2>
+			{children ? (
+				<div className="mt-4 text-(--ink-2)">{children}</div>
+			) : null}
+		</div>
+	)
+}
 
 export default function HomePage() {
 	return (
 		<>
-			<section className="mx-auto max-w-5xl px-6 pt-20 pb-16">
-				<p className="text-sm font-medium text-teal-700 dark:text-teal-400">
-					Remote MCP server
-				</p>
-				<h1 className="mt-3 max-w-3xl text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
-					Let your AI app make Verified GitHub commits and read Search
-					Console.
-				</h1>
-				<p className="mt-5 max-w-2xl text-lg text-zinc-600 dark:text-zinc-400">
-					Patmac MCP connects your AI app to your own GitHub and
-					Google accounts through one URL.
-				</p>
-				<div className="mt-8 flex flex-wrap items-center gap-4">
-					<Link
-						className="rounded-full bg-teal-700 px-5 py-2.5 font-medium text-white hover:bg-teal-600"
-						href="/pricing"
-					>
-						See pricing
-					</Link>
-					<a
-						className="text-sm font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
-						href="#how-it-works"
-					>
-						How it works
-					</a>
+			<section className="border-b-2 border-(--rule)">
+				<div
+					className={`${container} grid gap-10 py-12 md:py-20 lg:grid-cols-12`}
+				>
+					<div className="lg:col-span-7">
+						<p className="font-label flex flex-wrap items-center gap-2 text-(--ink-2)">
+							<span className="bg-(--ink) px-2 py-1 text-(--paper)">
+								Remote MCP server
+							</span>
+							<span>mcp.patmac.ca</span>
+						</p>
+						<h1 className="font-display mt-6 text-[clamp(2.75rem,6.5vw,6rem)] text-balance">
+							Patch your AI app into your own accounts.
+						</h1>
+						<p className="mt-8 max-w-xl text-lg text-(--ink-2) sm:text-xl">
+							One MCP URL gives your AI app tools for GitHub,
+							Vercel, Google Search Console and Google Colab. It
+							acts only as you, with only the access each service
+							needs.
+						</p>
+						<div className="mt-10 flex flex-wrap items-center gap-6">
+							<Link className={buttonPrimary} href="/pricing">
+								See the plan <span aria-hidden="true">→</span>
+							</Link>
+							<a
+								className="font-label underline decoration-2 underline-offset-4 hover:decoration-(--acid)"
+								href="#how-it-works"
+							>
+								How it works
+							</a>
+						</div>
+						<div className="mt-10 max-w-xl">
+							<CopyUrl url={MCP_URL} />
+						</div>
+					</div>
+					<figure className="perfboard relative border-2 border-(--rule) p-4 sm:p-6 lg:col-span-5 lg:self-center">
+						<span className="font-label absolute -top-3 left-4 bg-(--paper) px-2 text-(--ink-3)">
+							Fig. 1: Signal path
+						</span>
+						<PatchDiagram />
+					</figure>
 				</div>
 			</section>
 
-			<section
-				className="border-t border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900/40"
-				id="how-it-works"
+			<div
+				aria-hidden="true"
+				className="overflow-hidden border-b-2 border-(--rule) bg-(--ink) py-3 text-(--paper)"
 			>
-				<div className="mx-auto max-w-5xl px-6 py-16">
-					<h2 className="text-2xl font-semibold tracking-tight">
-						How it works
-					</h2>
-					<ol className="mt-8 grid gap-6 md:grid-cols-3">
-						{steps.map((step, i) => (
-							<li
-								className="rounded-2xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-950"
-								key={step.title}
-							>
-								<span className="flex size-8 items-center justify-center rounded-full bg-teal-700 text-sm font-semibold text-white">
-									{i + 1}
-								</span>
-								<h3 className="mt-4 font-semibold">
-									{step.title}
-								</h3>
-								<p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-									{step.body}
-								</p>
-							</li>
-						))}
-					</ol>
-					<div className="mt-8">
-						<p className="mb-2 text-sm font-medium">MCP URL</p>
-						<CopyUrl url={MCP_URL} />
+				<p className="font-code flex gap-8 text-xs whitespace-nowrap">
+					{tape.map((name) => (
+						<span className="flex items-center gap-8" key={name}>
+							{name}
+							<span className="text-(--acid)">●</span>
+						</span>
+					))}
+				</p>
+			</div>
+
+			<section className="border-b-2 border-(--rule)" id="services">
+				<div
+					className={`${container} grid gap-10 py-16 md:grid-cols-12 md:py-24`}
+				>
+					<SectionHead n="01" title="The patch panel">
+						<p>
+							Four services, each locked behind its own feature of
+							your plan. Today the one plan includes all four.
+						</p>
+					</SectionHead>
+					<div className="grid border-t-2 border-l-2 border-(--rule) sm:grid-cols-2 md:col-span-8 lg:col-span-9">
+						{SERVICE_IDS.map((id) => {
+							const service = SERVICES[id]
+							const details = SERVICE_DETAILS[id]
+							return (
+								<article
+									className="flex flex-col border-r-2 border-b-2 border-(--rule) p-6"
+									key={id}
+								>
+									<div className="flex items-center justify-between gap-3">
+										<span className="flex items-center gap-2">
+											<Jack color={details.cable} />
+											<span className="font-label text-(--ink-3)">
+												Jack {details.jack}
+											</span>
+										</span>
+										<span className="font-label border border-(--rule-soft) px-1.5 py-0.5 text-(--ink-3)">
+											feature: {service.feature}
+										</span>
+									</div>
+									<h3 className="font-display mt-5 text-3xl">
+										{service.name}
+									</h3>
+									<p className="mt-2 text-(--ink-2)">
+										{service.summary}
+									</p>
+									<ul className="mt-5 flex-1 space-y-3">
+										{details.tools.map((tool) => (
+											<li
+												className="border-t border-(--rule-soft) pt-3"
+												key={tool.label}
+											>
+												<p className="text-sm">
+													{tool.label}
+												</p>
+												<p className="font-code mt-1 text-[0.7rem] leading-relaxed break-all text-(--ink-3)">
+													{tool.names.join(' · ')}
+												</p>
+											</li>
+										))}
+									</ul>
+									<p className="font-label mt-6 flex items-start gap-2 text-(--ink-2)">
+										<span
+											aria-hidden="true"
+											className="mt-1 inline-block h-0.5 w-6 shrink-0"
+											style={{
+												background: details.cable,
+											}}
+										/>
+										{details.connectVia}
+									</p>
+								</article>
+							)
+						})}
 					</div>
 				</div>
 			</section>
 
-			<section className="mx-auto max-w-5xl px-6 py-16">
-				<h2 className="text-2xl font-semibold tracking-tight">Tools</h2>
-				<div className="mt-8 grid gap-6 md:grid-cols-2">
-					{toolGroups.map((group) => (
-						<div
-							className="rounded-2xl border border-zinc-200 p-6 dark:border-zinc-800"
-							key={group.name}
-						>
-							<h3 className="flex items-center gap-2 font-semibold">
-								{group.name}
-								{group.note ? (
-									<span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-normal text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
-										{group.note}
+			<section
+				className="perfboard border-b-2 border-(--rule)"
+				id="how-it-works"
+			>
+				<div
+					className={`${container} grid gap-10 py-16 md:grid-cols-12 md:py-24`}
+				>
+					<SectionHead n="02" title="How it works">
+						<p>Three steps, about five minutes.</p>
+					</SectionHead>
+					<ol className="grid gap-0 md:col-span-8 lg:col-span-9 lg:grid-cols-3">
+						{steps.map((step, i) => (
+							<li
+								className="relative border-2 border-(--rule) bg-(--paper) p-6 max-lg:-mt-0.5 max-lg:first:mt-0 lg:-ml-0.5 lg:first:ml-0"
+								key={step.n}
+							>
+								<p className="font-label text-(--ink-3)">
+									Step {step.n}
+								</p>
+								<h3 className="font-display mt-4 text-2xl">
+									{step.title}
+								</h3>
+								<p className="mt-3 text-(--ink-2)">
+									{step.body}
+								</p>
+								{step.href ? (
+									<Link
+										className={`${textLink} mt-4 inline-block`}
+										href={step.href}
+									>
+										{step.cta}
+									</Link>
+								) : (
+									<p className="font-code mt-4 text-sm break-all">
+										{MCP_URL}
+									</p>
+								)}
+								{i < steps.length - 1 ? (
+									<span
+										aria-hidden="true"
+										className="font-display absolute top-6 -right-4 z-10 hidden size-8 items-center justify-center border-2 border-(--rule) bg-(--acid) text-lg text-(--on-acid) lg:flex"
+									>
+										→
 									</span>
 								) : null}
-							</h3>
-							<ul className="mt-4 space-y-3">
-								{group.tools.map((tool) => (
-									<li className="text-sm" key={tool.name}>
-										<span className="font-medium">
-											{tool.name}.
-										</span>{' '}
-										<span className="text-zinc-600 dark:text-zinc-400">
-											{tool.body}
-										</span>
-									</li>
-								))}
-							</ul>
-						</div>
-					))}
+							</li>
+						))}
+					</ol>
 				</div>
 			</section>
 
-			<section className="border-t border-zinc-200 dark:border-zinc-800">
-				<div className="mx-auto max-w-5xl px-6 py-16">
-					<h2 className="text-2xl font-semibold tracking-tight">
-						Questions
-					</h2>
-					<dl className="mt-8 divide-y divide-zinc-200 dark:divide-zinc-800">
-						{faqs.map((faq) => (
-							<div className="py-5" key={faq.q}>
-								<dt className="font-medium">{faq.q}</dt>
-								<dd className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-									{faq.a}
+			<section
+				className="border-b-2 border-(--rule) bg-[#17140f] text-[#f2eee3]"
+				id="security"
+			>
+				<div
+					className={`${container} grid gap-10 py-16 md:grid-cols-12 md:py-24`}
+				>
+					<div className="md:col-span-4 lg:col-span-3">
+						<p className="font-display text-7xl text-(--acid) sm:text-8xl">
+							03
+						</p>
+						<h2 className="font-display mt-3 text-3xl sm:text-4xl">
+							Your keys stay yours
+						</h2>
+						<p className="mt-4 opacity-80">
+							The security model, in plain words.
+						</p>
+					</div>
+					<dl className="grid gap-x-10 gap-y-8 sm:grid-cols-2 md:col-span-8 lg:col-span-9">
+						{security.map((item) => (
+							<div
+								className="border-t-2 border-[#f2eee3]/30 pt-4"
+								key={item.title}
+							>
+								<dt className="font-wide flex items-center gap-3 text-lg font-bold">
+									<span
+										aria-hidden="true"
+										className="inline-block size-3 shrink-0 bg-(--acid)"
+									/>
+									{item.title}
+								</dt>
+								<dd className="mt-2 opacity-80">
+									{item.body}{' '}
+									{item.title === 'Open source' ? (
+										<a
+											className="underline decoration-(--acid) decoration-2 underline-offset-4"
+											href={REPO_URL}
+											rel="noopener"
+										>
+											Read the source
+										</a>
+									) : null}
+									{item.title ===
+									'The least access that works' ? (
+										<a
+											className="underline decoration-(--acid) decoration-2 underline-offset-4"
+											href={VERCEL_TOKENS_URL}
+											rel="noopener"
+										>
+											Create a Vercel token
+										</a>
+									) : null}
 								</dd>
 							</div>
 						))}
@@ -196,21 +373,50 @@ export default function HomePage() {
 				</div>
 			</section>
 
-			<section className="mx-auto max-w-5xl px-6 pb-20">
-				<div className="flex flex-col items-start gap-4 rounded-2xl bg-teal-700 p-8 text-white sm:flex-row sm:items-center sm:justify-between">
+			<section className="border-b-2 border-(--rule)" id="faq">
+				<div
+					className={`${container} grid gap-10 py-16 md:grid-cols-12 md:py-24`}
+				>
+					<SectionHead n="04" title="Questions" />
+					<div className="border-t-2 border-(--rule) md:col-span-8 lg:col-span-9">
+						{faqs.map((faq) => (
+							<details
+								className="group border-b-2 border-(--rule)"
+								key={faq.q}
+							>
+								<summary className="font-wide flex cursor-pointer list-none items-center justify-between gap-4 py-5 text-lg font-bold [&::-webkit-details-marker]:hidden">
+									{faq.q}
+									<span
+										aria-hidden="true"
+										className="font-code flex size-8 shrink-0 items-center justify-center border-2 border-(--rule) transition-transform group-open:rotate-45 group-open:bg-(--acid) group-open:text-(--on-acid)"
+									>
+										+
+									</span>
+								</summary>
+								<p className="max-w-2xl pb-6 text-(--ink-2)">
+									{faq.a}
+								</p>
+							</details>
+						))}
+					</div>
+				</div>
+			</section>
+
+			<section className="bg-(--acid) text-(--on-acid)">
+				<div
+					className={`${container} flex flex-col items-start justify-between gap-8 py-16 md:flex-row md:items-end md:py-20`}
+				>
 					<div>
-						<h2 className="text-xl font-semibold">
-							Ready to connect your AI app?
-						</h2>
-						<p className="mt-1 text-sm text-teal-100">
-							Pick a plan, connect your accounts, add one URL.
+						<p className="font-label">Ready when you are</p>
+						<p className="font-display mt-4 text-[clamp(3rem,10vw,8rem)]">
+							Plug in.
 						</p>
 					</div>
 					<Link
-						className="rounded-full bg-white px-5 py-2.5 font-medium text-teal-800 hover:bg-teal-50"
+						className="font-label inline-flex items-center gap-2 border-2 border-(--on-acid) bg-(--on-acid) px-6 py-4 text-(--acid) shadow-[4px_4px_0_var(--paper)] hover:bg-transparent hover:text-(--on-acid)"
 						href="/pricing"
 					>
-						See pricing
+						See the plan <span aria-hidden="true">→</span>
 					</Link>
 				</div>
 			</section>

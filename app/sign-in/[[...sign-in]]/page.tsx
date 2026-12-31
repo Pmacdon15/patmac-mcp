@@ -1,6 +1,7 @@
 import { SignIn } from '@clerk/nextjs'
 import type { Metadata } from 'next'
 import { Suspense } from 'react'
+import { AuthFrame } from '@/components/auth-frame'
 import { ClerkFallback } from '@/components/clerk-fallback'
 import { ClerkCardSkeleton } from '@/components/clerk-skeleton'
 import { clerkEnabled } from '@/lib/clerk-config'
@@ -17,8 +18,14 @@ export function generateStaticParams() {
 
 export default function SignInPage() {
 	return (
-		<section className="flex justify-center px-6 py-16">
-			<h1 className="sr-only">Sign in</h1>
+		<AuthFrame
+			kicker="Sign in"
+			points={[
+				'Manage your plan and connected accounts.',
+				'Approve your AI app when it asks to connect.',
+			]}
+			title="Welcome back to the patch bay."
+		>
 			{clerkEnabled ? (
 				<Suspense fallback={<ClerkCardSkeleton />}>
 					<SignIn path="/sign-in" signUpUrl="/sign-up" />
@@ -26,6 +33,6 @@ export default function SignInPage() {
 			) : (
 				<ClerkFallback what="Sign-in" />
 			)}
-		</section>
+		</AuthFrame>
 	)
 }

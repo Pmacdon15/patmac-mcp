@@ -1,10 +1,121 @@
 @import "tailwindcss";
 
+/*
+ * "Patch bay": warm newsprint, ink rules, and one patch-cable colour per
+ * service. Colours are plain CSS variables (used as `bg-(--paper)` and so on)
+ * so they switch with the colour scheme without a `dark:` variant per class.
+ */
 :root {
+	--paper: #f2eee3;
+	--paper-2: #e9e3d3;
+	--paper-3: #ddd5c0;
+	--ink: #17140f;
+	--ink-2: #4a443a;
+	--ink-3: #625b4f;
+	--rule: #17140f;
+	--rule-soft: #c9c0aa;
+	--acid: #c8f031;
+	--on-acid: #17140f;
+	--accent-text: #3c6400;
+	--danger: #b42318;
+	--dot: rgb(23 20 15 / 0.13);
+	--c-github: #ff5b2e;
+	--c-vercel: #3d5afe;
+	--c-search_console: #c8f031;
+	--c-colab: #ffb21e;
 	color-scheme: light dark;
 }
 
-/* Clerk's components sit on a white card; keep them inside small screens. */
+@media (prefers-color-scheme: dark) {
+	:root {
+		--paper: #13120f;
+		--paper-2: #1c1a16;
+		--paper-3: #2a2721;
+		--ink: #f0ebdf;
+		--ink-2: #bdb5a5;
+		--ink-3: #a29a8a;
+		--rule: #f0ebdf;
+		--rule-soft: #3a362e;
+		--accent-text: #c8f031;
+		--danger: #ff8a7a;
+		--dot: rgb(240 235 223 / 0.08);
+		--c-vercel: #7d8cff;
+	}
+}
+
+@layer base {
+	html {
+		color: var(--ink);
+		scroll-padding-top: 5rem;
+		background: var(--paper);
+	}
+
+	body {
+		font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+	}
+
+	::selection {
+		color: var(--on-acid);
+		background: var(--acid);
+	}
+
+	:focus-visible {
+		outline: 3px solid var(--accent-text);
+		outline-offset: 2px;
+	}
+}
+
+@layer components {
+	/* Perfboard: a faint dot grid behind sections that carry wiring. */
+	.perfboard {
+		background-image: radial-gradient(var(--dot) 1.2px, transparent 1.3px);
+		background-size: 18px 18px;
+	}
+
+	.font-display {
+		font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+		font-weight: 800;
+		font-stretch: 125%;
+		line-height: 0.92;
+		letter-spacing: -0.035em;
+	}
+
+	.font-wide {
+		font-stretch: 112%;
+	}
+
+	.font-label {
+		font-family: var(--font-mono), ui-monospace, monospace;
+		font-size: 0.6875rem;
+		line-height: 1.4;
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+	}
+
+	.font-code {
+		font-family: var(--font-mono), ui-monospace, monospace;
+	}
+
+	/* A patch cable's signal: dashes running along the core. */
+	.cable-signal {
+		stroke-dasharray: 2 14;
+		animation: cable-flow 1.6s linear infinite;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.cable-signal {
+			animation: none;
+		}
+	}
+}
+
+@keyframes cable-flow {
+	to {
+		stroke-dashoffset: -32;
+	}
+}
+
+/* Clerk's components sit on their own card; keep them inside small screens. */
 .cl-rootBox {
 	max-width: 100%;
 }

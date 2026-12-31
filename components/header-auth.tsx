@@ -11,12 +11,12 @@ export function HeaderAuth() {
 			<ClerkLoading>
 				<span
 					aria-hidden="true"
-					className="block h-8 w-20 animate-pulse rounded-full bg-zinc-200 dark:bg-zinc-800"
+					className="block h-8 w-20 animate-pulse bg-(--paper-3)"
 				/>
 			</ClerkLoading>
 			<Show when="signed-out">
 				<Link
-					className="rounded-full bg-zinc-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200"
+					className="font-label border-2 border-(--rule) bg-(--ink) px-3 py-1.5 text-(--paper) hover:bg-(--acid) hover:text-(--on-acid)"
 					href={SIGN_IN_PATH}
 				>
 					Sign in
@@ -24,7 +24,7 @@ export function HeaderAuth() {
 			</Show>
 			<Show when="signed-in">
 				<Link
-					className="text-sm text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
+					className="font-label hidden px-1 py-2 text-(--ink-2) underline-offset-4 hover:text-(--ink) hover:underline sm:inline"
 					href={ACCOUNT_PATH}
 				>
 					Account

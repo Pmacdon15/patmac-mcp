@@ -1,37 +1,34 @@
 import Link from 'next/link'
 import { clerkEnabled } from '@/lib/clerk-config'
 import { HeaderAuth } from './header-auth'
-import { SITE_NAME } from './site-config'
+import { CONNECTIONS_PATH, SITE_NAME } from './site-config'
+import { Wordmark } from './wordmark'
+
+const navLink =
+	'font-label px-1 py-2 text-(--ink-2) underline-offset-4 hover:text-(--ink) hover:underline'
 
 export function SiteHeader() {
 	return (
-		<header className="border-b border-zinc-200 dark:border-zinc-800">
-			<div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-6">
-				<Link
-					className="flex items-center gap-2 font-semibold tracking-tight"
-					href="/"
-				>
-					{/* biome-ignore lint/performance/noImgElement: tiny static SVG logo */}
-					<img
-						alt=""
-						className="size-7"
-						height={28}
-						src="/icon.svg"
-						width={28}
-					/>
-					{SITE_NAME}
+		<header className="sticky top-0 z-40 border-b-2 border-(--rule) bg-(--paper)/95 backdrop-blur">
+			<div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
+				<Link aria-label={`${SITE_NAME} home`} href="/">
+					<Wordmark collapse />
 				</Link>
-				<nav className="flex items-center gap-5">
-					<Link
-						className="text-sm text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
-						href="/pricing"
-					>
+				<nav
+					aria-label="Main"
+					className="flex items-center gap-3 sm:gap-6"
+				>
+					<Link className={navLink} href="/pricing">
 						Pricing
+					</Link>
+					<Link className={navLink} href={CONNECTIONS_PATH}>
+						<span className="hidden sm:inline">Connections</span>
+						<span className="sm:hidden">Connect</span>
 					</Link>
 					{clerkEnabled ? (
 						<HeaderAuth />
 					) : (
-						<span className="text-sm text-zinc-500 dark:text-zinc-500">
+						<span className="font-label hidden text-(--ink-3) md:inline">
 							Sign-in opens soon
 						</span>
 					)}
