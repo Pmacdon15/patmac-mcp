@@ -1,9 +1,12 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import type { ReactNode } from 'react'
+import { ClerkSwitch } from '@/components/clerk-flag'
 import { CopyUrl } from '@/components/copy-url'
 import { Jack } from '@/components/jack'
 import { PatchDiagram } from '@/components/patch-diagram'
 import { SERVICE_DETAILS } from '@/components/service-details'
+import { BASE_SERVICE_IDS, joinNames } from '@/components/service-list'
 import {
 	CONNECTIONS_PATH,
 	MCP_URL,
@@ -11,30 +14,34 @@ import {
 	VERCEL_TOKENS_URL,
 } from '@/components/site-config'
 import { buttonPrimary, container, textLink } from '@/components/ui'
-import { SERVICE_IDS, SERVICES } from '@/lib/services'
+import { SERVICE_IDS, SERVICES, type ServiceId } from '@/lib/services'
 
 export const metadata: Metadata = {
 	title: {
 		absolute: 'Patmac MCP: patch your AI app into your own accounts',
 	},
 	description:
-		'One remote MCP URL for your AI app: Verified GitHub commits, Vercel projects and DNS, read-only Search Console, Google Colab and Clerk setup, all acting as you with the least access each needs.',
+		'One remote MCP URL for your AI app: Verified GitHub commits, Vercel projects and DNS, read-only Search Console and Google Colab, all acting as you with the least access each needs.',
 }
 
-const tape = [
-	'commit_signed_files',
-	'get_branch_head',
-	'vercel_add_env_var',
-	'vercel_create_dns_record',
-	'vercel_get_deployment_logs',
-	'search_console_search_analytics',
-	'search_console_inspect_url',
-	'colab_create_runtime',
-	'colab_execute_code',
-	'clerk_sync_keys_to_vercel',
-	'vercel_env_diff',
-	'archive_repository',
+/** Tool names on the ticker tape; Clerk ones show only while its flag is on. */
+const tape: { name: string; clerk?: true }[] = [
+	{ name: 'commit_signed_files' },
+	{ name: 'get_branch_head' },
+	{ name: 'vercel_add_env_var' },
+	{ name: 'vercel_create_dns_record' },
+	{ name: 'vercel_get_deployment_logs' },
+	{ name: 'search_console_search_analytics' },
+	{ name: 'search_console_inspect_url' },
+	{ name: 'colab_create_runtime' },
+	{ name: 'colab_execute_code' },
+	{ name: 'clerk_sync_keys_to_vercel', clerk: true },
+	{ name: 'vercel_env_diff' },
+	{ name: 'archive_repository' },
 ]
+
+const baseNames = joinNames(BASE_SERVICE_IDS.map((id) => SERVICES[id].name))
+const allNames = joinNames(SERVICE_IDS.map((id) => SERVICES[id].name))
 
 const steps = [
 	{
@@ -47,7 +54,14 @@ const steps = [
 	{
 		n: '02',
 		title: 'Connect your accounts',
-		body: 'On Connections, sign in with GitHub and Google and paste a Vercel token or a Clerk Platform API key. Connect only the services you want.',
+		body: (
+			<>
+				On Connections, sign in with GitHub and Google and paste a
+				Vercel token
+				<ClerkSwitch on=" or a Clerk Platform API key" />. Connect only
+				the services you want.
+			</>
+		),
 		href: CONNECTIONS_PATH,
 		cta: 'Connections',
 	},
@@ -60,26 +74,57 @@ const steps = [
 	},
 ]
 
-const security = [
+const security: { title: string; body: ReactNode }[] = [
 	{
 		title: 'Your own accounts, nobody else’s',
 		body: 'Every tool acts as you, through accounts you connect yourself, on things you can already reach. Everyone signs in the same way, and the server never uses one person’s access for another.',
 	},
 	{
 		title: 'The least access that works',
-		body: 'GitHub asks for the repo scope. Google asks for read-only Search Console and the Colab scope, each only when you connect that service. Vercel gets a token you create, scoped to one team, with an expiry you pick. Clerk gets a Platform API key you create.',
+		body: (
+			<>
+				GitHub asks for the repo scope. Google asks for read-only Search
+				Console and the Colab scope, each only when you connect that
+				service. Vercel gets a token you create, scoped to one team,
+				with an expiry you pick.
+				<ClerkSwitch on=" Clerk gets a Platform API key you create." />
+			</>
+		),
 	},
 	{
 		title: 'Encrypted, and never shown',
-		body: 'Vercel tokens and Clerk Platform API keys are encrypted before they’re stored. GitHub and Google tokens stay with Clerk, the sign-in provider, and are fetched only for the call that needs them. No token is ever displayed, to you after saving or to the person who runs the service.',
+		body: (
+			<>
+				Vercel tokens
+				<ClerkSwitch on=" and Clerk Platform API keys" /> are encrypted
+				before they’re stored. GitHub and Google tokens stay with Clerk,
+				the sign-in provider, and are fetched only for the call that
+				needs them. No token is ever displayed, to you after saving or
+				to the person who runs the service.
+			</>
+		),
 	},
 	{
 		title: 'Secrets never pass through the chat',
-		body: 'Tools that copy Clerk keys into Vercel or generate a secret do it server-side and answer with names only. No tool ever returns a key, token or secret value to your AI app.',
+		body: (
+			<>
+				Tools that
+				<ClerkSwitch on=" copy Clerk keys into Vercel or" /> generate a
+				secret do it server-side and answer with names only. No tool
+				ever returns a key, token or secret value to your AI app.
+			</>
+		),
 	},
 	{
 		title: 'Unplug any time',
-		body: 'Disconnect any account on the Connections page and its tools stop at once. You can also revoke access from GitHub, Google, Vercel or Clerk directly.',
+		body: (
+			<>
+				Disconnect any account on the Connections page and its tools
+				stop at once. You can also revoke access from GitHub, Google
+				<ClerkSwitch off=" or Vercel" on=", Vercel or Clerk" />{' '}
+				directly.
+			</>
+		),
 	},
 	{
 		title: 'Checked on every call',
@@ -91,14 +136,19 @@ const security = [
 	},
 ]
 
-const faqs = [
+const faqs: { q: string; a: ReactNode }[] = [
 	{
 		q: 'Which AI apps does it work with?',
 		a: 'Any app that supports remote MCP servers with OAuth sign-in, such as custom connectors in Claude. You add one URL and approve it once.',
 	},
 	{
 		q: 'Do I need a token from every service?',
-		a: 'Only from Vercel and Clerk. GitHub and Google connect with their normal sign-in, asking for just the scopes listed above. For Vercel you paste a token you create yourself; scope it to one team and give it an expiry. For Clerk you paste a Platform API key from your workspace settings; its tools also use your Vercel token.',
+		a: (
+			<ClerkSwitch
+				off="Only from Vercel. GitHub and Google connect with their normal sign-in, asking for just the scopes listed above. For Vercel you paste a token you create yourself; scope it to one team and give it an expiry."
+				on="Only from Vercel and Clerk. GitHub and Google connect with their normal sign-in, asking for just the scopes listed above. For Vercel you paste a token you create yourself; scope it to one team and give it an expiry. For Clerk you paste a Platform API key from your workspace settings; its tools also use your Vercel token."
+			/>
+		),
 	},
 	{
 		q: 'Can it do anything I can’t?',
@@ -117,6 +167,58 @@ const faqs = [
 		a: 'Open Account and use the Billing tab.',
 	},
 ]
+
+function ServiceCard({ id }: { id: ServiceId }) {
+	const service = SERVICES[id]
+	const details = SERVICE_DETAILS[id]
+	return (
+		<article className="flex flex-col border-r-2 border-b-2 border-(--rule) p-6">
+			<div className="flex items-center justify-between gap-3">
+				<span className="flex items-center gap-2">
+					<Jack color={details.cable} />
+					<span className="font-label text-(--ink-3)">
+						Jack {details.jack}
+					</span>
+				</span>
+				<span className="font-label border border-(--rule-soft) px-1.5 py-0.5 text-(--ink-3)">
+					feature: {service.feature}
+				</span>
+			</div>
+			<h3 className="font-display mt-5 text-3xl">{service.name}</h3>
+			<p className="mt-2 text-(--ink-2)">{service.summary}</p>
+			<ul className="mt-5 flex-1 space-y-3">
+				{details.tools.map((tool) => (
+					<li
+						className="border-t border-(--rule-soft) pt-3"
+						key={tool.label}
+					>
+						<p className="text-sm">{tool.label}</p>
+						<p className="font-code mt-1 text-[0.7rem] leading-relaxed break-all text-(--ink-3)">
+							{tool.names.join(' · ')}
+						</p>
+					</li>
+				))}
+			</ul>
+			<p className="font-label mt-6 flex items-start gap-2 text-(--ink-2)">
+				<span
+					aria-hidden="true"
+					className="mt-1 inline-block h-0.5 w-6 shrink-0"
+					style={{ background: details.cable }}
+				/>
+				{details.connectVia}
+			</p>
+		</article>
+	)
+}
+
+function TapeItem({ name }: { name: string }) {
+	return (
+		<span className="flex items-center gap-8">
+			{name}
+			<span className="text-(--acid)">●</span>
+		</span>
+	)
+}
 
 function SectionHead({
 	n,
@@ -158,10 +260,10 @@ export default function HomePage() {
 							Patch your AI app into your own accounts.
 						</h1>
 						<p className="mt-8 max-w-xl text-lg text-(--ink-2) sm:text-xl">
-							One MCP URL gives your AI app tools for GitHub,
-							Vercel, Google Search Console, Google Colab and
-							Clerk. It acts only as you, with only the access
-							each service needs.
+							One MCP URL gives your AI app tools for{' '}
+							<ClerkSwitch off={baseNames} on={allNames} />. It
+							acts only as you, with only the access each service
+							needs.
 						</p>
 						<div className="mt-10 flex flex-wrap items-center gap-6">
 							<Link className={buttonPrimary} href="/pricing">
@@ -182,7 +284,10 @@ export default function HomePage() {
 						<span className="font-label absolute -top-3 left-4 bg-(--paper) px-2 text-(--ink-3)">
 							Fig. 1: Signal path
 						</span>
-						<PatchDiagram />
+						<ClerkSwitch
+							off={<PatchDiagram ids={BASE_SERVICE_IDS} />}
+							on={<PatchDiagram ids={SERVICE_IDS} />}
+						/>
 					</figure>
 				</div>
 			</section>
@@ -192,12 +297,16 @@ export default function HomePage() {
 				className="overflow-hidden border-b-2 border-(--rule) bg-(--ink) py-3 text-(--paper)"
 			>
 				<p className="font-code flex gap-8 text-xs whitespace-nowrap">
-					{tape.map((name) => (
-						<span className="flex items-center gap-8" key={name}>
-							{name}
-							<span className="text-(--acid)">●</span>
-						</span>
-					))}
+					{tape.map(({ name, clerk }) =>
+						clerk ? (
+							<ClerkSwitch
+								key={name}
+								on={<TapeItem name={name} />}
+							/>
+						) : (
+							<TapeItem key={name} name={name} />
+						),
+					)}
 				</p>
 			</div>
 
@@ -207,64 +316,15 @@ export default function HomePage() {
 				>
 					<SectionHead n="01" title="The patch panel">
 						<p>
-							Five services, each locked behind its own feature of
-							your plan. Today the one plan includes all five.
+							Each service is locked behind its own feature of
+							your plan. Today the one plan includes them all.
 						</p>
 					</SectionHead>
 					<div className="grid border-t-2 border-l-2 border-(--rule) sm:grid-cols-2 md:col-span-8 lg:col-span-9">
-						{SERVICE_IDS.map((id) => {
-							const service = SERVICES[id]
-							const details = SERVICE_DETAILS[id]
-							return (
-								<article
-									className="flex flex-col border-r-2 border-b-2 border-(--rule) p-6"
-									key={id}
-								>
-									<div className="flex items-center justify-between gap-3">
-										<span className="flex items-center gap-2">
-											<Jack color={details.cable} />
-											<span className="font-label text-(--ink-3)">
-												Jack {details.jack}
-											</span>
-										</span>
-										<span className="font-label border border-(--rule-soft) px-1.5 py-0.5 text-(--ink-3)">
-											feature: {service.feature}
-										</span>
-									</div>
-									<h3 className="font-display mt-5 text-3xl">
-										{service.name}
-									</h3>
-									<p className="mt-2 text-(--ink-2)">
-										{service.summary}
-									</p>
-									<ul className="mt-5 flex-1 space-y-3">
-										{details.tools.map((tool) => (
-											<li
-												className="border-t border-(--rule-soft) pt-3"
-												key={tool.label}
-											>
-												<p className="text-sm">
-													{tool.label}
-												</p>
-												<p className="font-code mt-1 text-[0.7rem] leading-relaxed break-all text-(--ink-3)">
-													{tool.names.join(' · ')}
-												</p>
-											</li>
-										))}
-									</ul>
-									<p className="font-label mt-6 flex items-start gap-2 text-(--ink-2)">
-										<span
-											aria-hidden="true"
-											className="mt-1 inline-block h-0.5 w-6 shrink-0"
-											style={{
-												background: details.cable,
-											}}
-										/>
-										{details.connectVia}
-									</p>
-								</article>
-							)
-						})}
+						{BASE_SERVICE_IDS.map((id) => (
+							<ServiceCard id={id} key={id} />
+						))}
+						<ClerkSwitch on={<ServiceCard id="clerk" />} />
 					</div>
 				</div>
 			</section>

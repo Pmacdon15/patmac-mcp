@@ -2,6 +2,7 @@ import { auth } from '@clerk/nextjs/server'
 import type { Metadata } from 'next'
 import { Suspense } from 'react'
 import { ClerkFallback } from '@/components/clerk-fallback'
+import { ClerkSwitch } from '@/components/clerk-flag'
 import { ClerkDisconnect } from '@/components/connections/clerk-disconnect'
 import { ClerkKeyForm } from '@/components/connections/clerk-key-form'
 import { FeatureGate } from '@/components/connections/feature-gate'
@@ -14,6 +15,7 @@ import { CopyUrl } from '@/components/copy-url'
 import { Jack } from '@/components/jack'
 import { PageIntro } from '@/components/page-intro'
 import { SERVICE_DETAILS } from '@/components/service-details'
+import { BASE_SERVICE_IDS } from '@/components/service-list'
 import { MCP_URL } from '@/components/site-config'
 import { container } from '@/components/ui'
 import { clerkEnabled } from '@/lib/clerk-config'
@@ -21,7 +23,7 @@ import {
 	getClerkPlatformConnection,
 	getVercelConnection,
 } from '@/lib/connections'
-import { SERVICE_IDS, SERVICES, type ServiceId } from '@/lib/services'
+import { SERVICES, type ServiceId } from '@/lib/services'
 import {
 	deleteClerkKeyAction,
 	deleteVercelTokenAction,
@@ -32,7 +34,7 @@ import {
 export const metadata: Metadata = {
 	title: 'Connections',
 	description:
-		'Connect your own GitHub, Google, Vercel and Clerk accounts to Patmac MCP, with only the access each service needs.',
+		'Connect your own GitHub, Google and Vercel accounts to Patmac MCP, with only the access each service needs.',
 	robots: { index: false },
 }
 
@@ -198,8 +200,8 @@ export default function ConnectionsPage() {
 				<p>
 					Each service's tools use an account you connect here, and
 					only yours. GitHub and Google connect with their own
-					sign-in; Vercel takes a token you create, and Clerk a
-					Platform API key.
+					sign-in; Vercel takes a token you create
+					<ClerkSwitch on=", and Clerk a Platform API key" />.
 				</p>
 			</PageIntro>
 
@@ -213,17 +215,17 @@ export default function ConnectionsPage() {
 				)}
 
 				<ul className="border-t-2 border-(--rule)">
-					{SERVICE_IDS.map((id) => (
+					{BASE_SERVICE_IDS.map((id) => (
 						<ServiceRow id={id} key={id} />
 					))}
+					<ClerkSwitch on={<ServiceRow id="clerk" />} />
 				</ul>
 
 				<p className="mt-6 max-w-2xl text-sm text-(--ink-2)">
 					Search Console and Colab share your Google account:
 					connecting one keeps the other's access, and disconnecting
-					Google stops both. The Clerk tools also use your saved
-					Vercel token, to put keys and DNS records in your Vercel
-					projects.
+					Google stops both.
+					<ClerkSwitch on=" The Clerk tools also use your saved Vercel token, to put keys and DNS records in your Vercel projects." />
 				</p>
 
 				<div className="mt-12 grid gap-6 border-2 border-(--rule) bg-(--paper-2) p-6 md:grid-cols-12">

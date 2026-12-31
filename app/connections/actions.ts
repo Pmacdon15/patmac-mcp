@@ -9,6 +9,7 @@ import {
 	saveClerkPlatformKey,
 	saveVercelToken,
 } from '@/lib/connections'
+import { clerkToolsEnabled } from '@/lib/flags'
 import { SERVICES } from '@/lib/services'
 
 export interface VercelFormState {
@@ -19,6 +20,11 @@ export interface VercelFormState {
 const SIGNED_OUT: VercelFormState = {
 	ok: false,
 	message: 'Sign in first, then try again.',
+}
+
+const CLERK_OFF: VercelFormState = {
+	ok: false,
+	message: "Clerk tools aren't available yet.",
 }
 
 function field(formData: FormData, name: string): string | null {
@@ -80,6 +86,7 @@ export async function saveClerkKeyAction(
 	formData: FormData,
 ): Promise<VercelFormState> {
 	if (!clerkEnabled) return SIGNED_OUT
+	if (!(await clerkToolsEnabled())) return CLERK_OFF
 	const { userId, has } = await auth()
 	if (!userId) return SIGNED_OUT
 	if (!has({ feature: SERVICES.clerk.feature })) {
@@ -105,6 +112,7 @@ export async function deleteClerkKeyAction(
 	_formData: FormData,
 ): Promise<VercelFormState> {
 	if (!clerkEnabled) return SIGNED_OUT
+	if (!(await clerkToolsEnabled())) return CLERK_OFF
 	const { userId } = await auth()
 	if (!userId) return SIGNED_OUT
 

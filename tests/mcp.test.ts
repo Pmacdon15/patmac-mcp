@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getClerkPlatformKeyForUser } from '../lib/clerk-platform-keys'
 import { handleClerkTool } from '../lib/clerk-tools'
 import { handleEnvDiffTool } from '../lib/env-diff'
+import { clerkToolsEnabled } from '../lib/flags'
 import { signToken } from '../lib/oauth'
 import {
 	COLAB_SCOPE,
@@ -24,6 +25,12 @@ vi.mock('../lib/subscriber', () => ({
 
 vi.mock('../lib/vercel-tokens', () => ({
 	getVercelTokenForUser: vi.fn(),
+}))
+
+// The clerk-tools flag (off by default) is mocked so tests choose its value
+// and count its evaluations; tests/flags.test.ts covers lib/flags itself.
+vi.mock('../lib/flags', () => ({
+	clerkToolsEnabled: vi.fn(),
 }))
 
 vi.mock('../lib/clerk-platform-keys', () => ({
@@ -157,6 +164,7 @@ describe('api/mcp', () => {
 		vi.stubEnv('COLAB_QUOTA_PROJECT', 'env-quota-project')
 		vi.stubGlobal('fetch', vi.fn())
 		vi.mocked(getSubscriberFeatures).mockResolvedValue({ ...ALL })
+		vi.mocked(clerkToolsEnabled).mockResolvedValue(false)
 		vi.mocked(getSubscriberOauthToken).mockImplementation(
 			async (_userId, provider) =>
 				provider === 'github' ? 'gho_user' : 'ya29.user',
@@ -1168,90 +1176,246 @@ describe('api/mcp', () => {
 			vi.mocked(handleSecretTool).mockResolvedValue({ ok: 'secret' })
 		})
 
-		it('lists the Clerk tools only when the plan includes clerk', async () => {
-			vi.mocked(getSubscriberFeatures).mockResolvedValue({
-				...ALL,
-				clerk: true,
-			})
-			const names = (
+		async function listedNames(): Promise<string[]> {
+			return (
 				(await call({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))
 					.body as { result: { tools: Array<{ name: string }> } }
 			).result.tools.map((t) => t.name)
-			expect(names).toEqual(expect.arrayContaining(CLERK_TOOL_NAMES))
-			expect(names).toHaveLength(45)
+		}
+
+		function expectUnknownTool(body: unknown, name: string) {
+			expect(body).toEqual({
+				jsonrpc: '2.0',
+				id: 7,
+				error: { code: -32602, message: `Unknown tool: ${name}` },
+			})
+		}
+
+		describe('with the clerk-tools flag on', () => {
+			beforeEach(() => {
+				vi.mocked(clerkToolsEnabled).mockResolvedValue(true)
+			})
+
+			it('lists the Clerk tools only when the plan includes clerk', async () => {
+				vi.mocked(getSubscriberFeatures).mockResolvedValue({
+					...ALL,
+					clerk: true,
+				})
+				const names = await listedNames()
+				expect(names).toEqual(expect.arrayContaining(CLERK_TOOL_NAMES))
+				expect(names).toHaveLength(45)
+
+				vi.mocked(getSubscriberFeatures).mockResolvedValue({ ...ALL })
+				const without = await listedNames()
+				expect(without).toHaveLength(41)
+				expect(without.some((n) => n.startsWith('clerk_'))).toBe(false)
+			})
+
+			it('treats Clerk tools outside the plan as unknown, without evaluating the flag', async () => {
+				const res = await call(toolCall('clerk_list_applications'))
+				expectUnknownTool(res.body, 'clerk_list_applications')
+				expect(clerkToolsEnabled).not.toHaveBeenCalled()
+				expect(handleClerkTool).not.toHaveBeenCalled()
+			})
+
+			it('needs Vercel in the plan for the Clerk tools', async () => {
+				vi.mocked(getSubscriberFeatures).mockResolvedValue({
+					...NONE,
+					clerk: true,
+				})
+				const result = toolText(
+					(await call(toolCall('clerk_sync_keys_to_vercel'))).body,
+				)
+				expect(result.isError).toBe(true)
+				expect(result.text).toContain("doesn't include Vercel")
+				expect(handleClerkTool).not.toHaveBeenCalled()
+			})
+
+			it('asks for a Clerk Platform API key first', async () => {
+				vi.mocked(getSubscriberFeatures).mockResolvedValue({
+					...ALL,
+					clerk: true,
+				})
+				vi.mocked(getClerkPlatformKeyForUser).mockResolvedValue(null)
+				const result = toolText(
+					(await call(toolCall('clerk_list_applications'))).body,
+				)
+				expect(result).toEqual({
+					isError: true,
+					text: 'Save a Clerk Platform API key on https://gh-mcp.patmac.ca/connections first.',
+				})
+				expect(handleClerkTool).not.toHaveBeenCalled()
+			})
+
+			it("runs Clerk tools with the user's own key and Vercel token", async () => {
+				vi.mocked(getSubscriberFeatures).mockResolvedValue({
+					...ALL,
+					clerk: true,
+				})
+				const args = { applicationId: 'app_1', projectIdOrName: 'web' }
+				const result = toolText(
+					(await call(toolCall('clerk_sync_keys_to_vercel', args)))
+						.body,
+				)
+				expect(result.isError).toBe(false)
+				expect(getClerkPlatformKeyForUser).toHaveBeenCalledWith(USER)
+				expect(handleClerkTool).toHaveBeenCalledWith(
+					'clerk_sync_keys_to_vercel',
+					args,
+					{
+						platformKey: 'ak_user_platform_key',
+						vercel: {
+							token: 'user_vercel_token',
+							teamId: 'team_user',
+						},
+					},
+				)
+				expect(clerkToolsEnabled).toHaveBeenCalledTimes(1)
+			})
+
+			it('passes a missing Vercel token through to the Clerk tools', async () => {
+				vi.mocked(getSubscriberFeatures).mockResolvedValue({
+					...ALL,
+					clerk: true,
+				})
+				vi.mocked(getVercelTokenForUser).mockResolvedValue(null)
+				await call(toolCall('clerk_list_applications'))
+				expect(handleClerkTool).toHaveBeenCalledWith(
+					'clerk_list_applications',
+					{},
+					{ platformKey: 'ak_user_platform_key', vercel: null },
+				)
+			})
+
+			it('lets a plan with only clerk in', async () => {
+				vi.mocked(getSubscriberFeatures).mockResolvedValue({
+					...NONE,
+					clerk: true,
+				})
+				const res = await call({
+					jsonrpc: '2.0',
+					id: 1,
+					method: 'tools/list',
+				})
+				expect(res.statusCode).toBe(200)
+				expect(
+					(
+						res.body as {
+							result: { tools: Array<{ name: string }> }
+						}
+					).result.tools.map((t) => t.name),
+				).toEqual(CLERK_TOOL_NAMES)
+				expect(clerkToolsEnabled).toHaveBeenCalledTimes(1)
+			})
 		})
 
-		it('refuses Clerk tools outside the plan', async () => {
-			const result = toolText(
-				(await call(toolCall('clerk_list_applications'))).body,
-			)
-			expect(result.isError).toBe(true)
-			expect(result.text).toContain("doesn't include Clerk")
-			expect(handleClerkTool).not.toHaveBeenCalled()
-		})
+		describe('with the clerk-tools flag off', () => {
+			beforeEach(() => {
+				vi.mocked(getSubscriberFeatures).mockResolvedValue({
+					...ALL,
+					clerk: true,
+				})
+			})
 
-		it('needs Vercel in the plan for the Clerk tools', async () => {
-			vi.mocked(getSubscriberFeatures).mockResolvedValue({
-				...NONE,
-				clerk: true,
+			it('hides the Clerk tools from tools/list even with the clerk feature', async () => {
+				const names = await listedNames()
+				expect(names.some((n) => n.startsWith('clerk_'))).toBe(false)
+				expect(names).toHaveLength(41)
+				// The Vercel tools, env diff and secret tools included, stay.
+				expect(names).toEqual(
+					expect.arrayContaining([
+						'vercel_list_projects',
+						'vercel_env_diff',
+						'vercel_env_delete_unused',
+						'vercel_generate_secret',
+						...GITHUB_TOOL_NAMES,
+					]),
+				)
+				expect(clerkToolsEnabled).toHaveBeenCalledTimes(1)
 			})
-			const result = toolText(
-				(await call(toolCall('clerk_sync_keys_to_vercel'))).body,
-			)
-			expect(result.isError).toBe(true)
-			expect(result.text).toContain("doesn't include Vercel")
-			expect(handleClerkTool).not.toHaveBeenCalled()
-		})
 
-		it('asks for a Clerk Platform API key first', async () => {
-			vi.mocked(getSubscriberFeatures).mockResolvedValue({
-				...ALL,
-				clerk: true,
+			it('answers Clerk tool calls exactly like an unknown tool', async () => {
+				for (const name of CLERK_TOOL_NAMES) {
+					expectUnknownTool((await call(toolCall(name))).body, name)
+				}
+				expect(getClerkPlatformKeyForUser).not.toHaveBeenCalled()
+				expect(getVercelTokenForUser).not.toHaveBeenCalled()
+				expect(handleClerkTool).not.toHaveBeenCalled()
 			})
-			vi.mocked(getClerkPlatformKeyForUser).mockResolvedValue(null)
-			const result = toolText(
-				(await call(toolCall('clerk_list_applications'))).body,
-			)
-			expect(result).toEqual({
-				isError: true,
-				text: 'Save a Clerk Platform API key on https://gh-mcp.patmac.ca/connections first.',
-			})
-			expect(handleClerkTool).not.toHaveBeenCalled()
-		})
 
-		it("runs Clerk tools with the user's own key and Vercel token", async () => {
-			vi.mocked(getSubscriberFeatures).mockResolvedValue({
-				...ALL,
-				clerk: true,
+			it('still runs the Vercel tools', async () => {
+				const args = { projectIdOrName: 'web', key: 'SESSION_SECRET' }
+				const result = toolText(
+					(await call(toolCall('vercel_generate_secret', args))).body,
+				)
+				expect(result.isError).toBe(false)
+				expect(handleSecretTool).toHaveBeenCalled()
+				// Only a Clerk tool call needs the flag.
+				expect(clerkToolsEnabled).not.toHaveBeenCalled()
 			})
-			const args = { applicationId: 'app_1', projectIdOrName: 'web' }
-			const result = toolText(
-				(await call(toolCall('clerk_sync_keys_to_vercel', args))).body,
-			)
-			expect(result.isError).toBe(false)
-			expect(getClerkPlatformKeyForUser).toHaveBeenCalledWith(USER)
-			expect(handleClerkTool).toHaveBeenCalledWith(
-				'clerk_sync_keys_to_vercel',
-				args,
-				{
-					platformKey: 'ak_user_platform_key',
-					vercel: { token: 'user_vercel_token', teamId: 'team_user' },
-				},
-			)
-		})
 
-		it('passes a missing Vercel token through to the Clerk tools', async () => {
-			vi.mocked(getSubscriberFeatures).mockResolvedValue({
-				...ALL,
-				clerk: true,
+			it('gives a plan with only clerk the inactive-subscription 403', async () => {
+				vi.mocked(getSubscriberFeatures).mockResolvedValue({
+					...NONE,
+					clerk: true,
+				})
+				const res = await call({
+					jsonrpc: '2.0',
+					id: 1,
+					method: 'ping',
+				})
+				expect(res.statusCode).toBe(403)
+				expect(String(res.headers['www-authenticate'])).toContain(
+					'error="insufficient_scope"',
+				)
+				expect(res.body).toMatchObject({ error: { code: -32003 } })
+				expect(clerkToolsEnabled).toHaveBeenCalledTimes(1)
 			})
-			vi.mocked(getVercelTokenForUser).mockResolvedValue(null)
-			await call(toolCall('clerk_list_applications'))
-			expect(handleClerkTool).toHaveBeenCalledWith(
-				'clerk_list_applications',
-				{},
-				{ platformKey: 'ak_user_platform_key', vercel: null },
-			)
+
+			it('does not evaluate the flag for requests that need no answer from it', async () => {
+				await call({ jsonrpc: '2.0', id: 1, method: 'ping' })
+				await call({ jsonrpc: '2.0', id: 1, method: 'initialize' })
+				await call(toolCall('get_branch_head', { owner: 'o' }))
+				expect(clerkToolsEnabled).not.toHaveBeenCalled()
+			})
+
+			it('does not evaluate the flag when the plan lacks clerk', async () => {
+				vi.mocked(getSubscriberFeatures).mockResolvedValue({ ...ALL })
+				await call({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+				await call(toolCall('clerk_list_applications'))
+				vi.mocked(getSubscriberFeatures).mockResolvedValue({ ...NONE })
+				expect(
+					(await call({ jsonrpc: '2.0', id: 1, method: 'ping' }))
+						.statusCode,
+				).toBe(403)
+				expect(clerkToolsEnabled).not.toHaveBeenCalled()
+			})
+
+			it('evaluates the flag once for a whole batch', async () => {
+				const res = await call([
+					{ jsonrpc: '2.0', id: 1, method: 'tools/list' },
+					toolCall('clerk_list_applications'),
+					{ ...toolCall('clerk_setup_production'), id: 8 },
+					{ jsonrpc: '2.0', id: 9, method: 'tools/list' },
+				])
+				expect(res.statusCode).toBe(200)
+				expect(res.body).toHaveLength(4)
+				expect(clerkToolsEnabled).toHaveBeenCalledTimes(1)
+
+				// A clerk-only plan's gate and its listing share one evaluation.
+				vi.mocked(clerkToolsEnabled).mockClear()
+				vi.mocked(clerkToolsEnabled).mockResolvedValue(true)
+				vi.mocked(getSubscriberFeatures).mockResolvedValue({
+					...NONE,
+					clerk: true,
+				})
+				const on = await call([
+					{ jsonrpc: '2.0', id: 1, method: 'tools/list' },
+					toolCall('clerk_list_applications'),
+				])
+				expect(on.statusCode).toBe(200)
+				expect(clerkToolsEnabled).toHaveBeenCalledTimes(1)
+			})
 		})
 
 		it('runs the env diff with both the Vercel token and GitHub account', async () => {
