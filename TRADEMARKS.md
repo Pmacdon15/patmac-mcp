@@ -25,7 +25,7 @@ If you deploy this server, publish a fork, list it in a connector directory, or 
         - the page text and metadata in `app/page.tsx`, `app/pricing/`, `app/connections/`, `app/account/`, `app/sign-in/` and `app/sign-up/`
         - `components/wordmark.tsx` and `components/patch-diagram.tsx` (the name drawn in the header and diagram), and any other component text that names the product (`grep -ri patmac components`)
     - Icons: change the geometry, colours and `<title>` in `scripts/generate-icons.py`, then run `python3 scripts/generate-icons.py` to rewrite `app/icon.svg`, `app/favicon.ico`, `app/apple-icon.png`, `public/icon-192.png` and `public/icon-512.png`. Don't ship the original files: connector directories show the favicon
-    - MCP server: `server/mcp.ts` (`SERVER_NAME`, `SERVER_TITLE` and the "Patmac MCP" wording in subscriber messages), `server/oauth/authorize.ts` (the approval page title, heading and subscriber messages) and `server/oauth/token.ts` (the inactive-subscription message)
+    - MCP server: `server/mcp.ts` (`SERVER_NAME`, `SERVER_TITLE` and the "Patmac MCP" wording in its messages), `server/oauth/authorize.ts` (the approval page title, heading and messages) and `server/oauth/token.ts` (the inactive-subscription message)
     - The `User-Agent` strings in `lib/*.ts`
     - Clerk and Google: the application name, the OAuth consent screen branding, and the GitHub OAuth App name you register (see README.md → Self-hosting)
     - `.github/workflows/claude.yml` (`OWNER_LOGIN` and every `Pmacdon15`, including the `if:` conditions) and `.github/workflows/sentry-poll.yml` (comments naming the owner)

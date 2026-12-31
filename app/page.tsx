@@ -61,7 +61,7 @@ const steps = [
 const security = [
 	{
 		title: 'Your own accounts, nobody else’s',
-		body: 'Every tool acts as you, through accounts you connect yourself, on things you can already reach. The server never uses one subscriber’s access for another, or the owner’s for you.',
+		body: 'Every tool acts as you, through accounts you connect yourself, on things you can already reach. Everyone signs in the same way, and the server never uses one person’s access for another.',
 	},
 	{
 		title: 'The least access that works',
