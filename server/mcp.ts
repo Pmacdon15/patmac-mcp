@@ -7,6 +7,7 @@ import {
 	ENV_DIFF_TOOLS,
 	handleEnvDiffTool,
 } from '../lib/env-diff'
+import { clerkToolsEnabled } from '../lib/flags'
 import {
 	GITHUB_REPO_TOOL_NAMES,
 	GITHUB_REPO_TOOLS,
@@ -251,8 +252,36 @@ interface RequestContext {
 	/** The Clerk user id the access token was issued to. */
 	userId: string
 	baseUrl: string
-	/** Services the user's plan unlocks, re-checked on every request. */
-	features: ServiceFeatures
+	/**
+	 * Services the user's plan unlocks, re-checked on every request, before
+	 * feature flags. Only for services that no flag hides; anything that
+	 * lists or gates the Clerk service goes through `features`.
+	 */
+	plan: ServiceFeatures
+	/** The plan's services with feature flags applied (see flaggedFeatures). */
+	features: () => Promise<ServiceFeatures>
+}
+
+/**
+ * The Clerk service sits behind the clerk-tools flag: while it is off, the
+ * `clerk` feature counts for nothing, so its tools are neither listed nor
+ * callable. The flag is evaluated at most once per HTTP request (a batch
+ * shares it), only when something asks, and never for a plan without
+ * `clerk`, whose answer is off anyway. clerkToolsEnabled never throws and
+ * gives up quickly, so this can't stall the request.
+ */
+function flaggedFeatures(
+	plan: ServiceFeatures,
+): () => Promise<ServiceFeatures> {
+	let pending: Promise<ServiceFeatures> | undefined
+	return () => {
+		pending ??= plan.clerk
+			? clerkToolsEnabled().then((on) =>
+					on ? plan : { ...plan, clerk: false },
+				)
+			: Promise.resolve(plan)
+		return pending
+	}
 }
 
 type AuthResult =
@@ -662,7 +691,9 @@ async function handleRpcMessage(
 		}
 
 		case 'tools/list': {
-			return jsonRpcResult(id, { tools: toolsFor(ctx.features) })
+			return jsonRpcResult(id, {
+				tools: toolsFor(await ctx.features()),
+			})
 		}
 
 		case 'tools/call': {
@@ -729,13 +760,15 @@ async function callTool(
 	id: string | number | null,
 	toolName: string,
 	args: Record<string, unknown>,
-	{ userId, baseUrl, features }: RequestContext,
+	{ userId, baseUrl, plan, features }: RequestContext,
 ): Promise<JsonRpcResponse> {
 	const service = TOOL_SERVICE.get(toolName)
-	if (!service) {
+	// A service hidden by its flag answers exactly like a tool that doesn't
+	// exist. Only a Clerk tool call evaluates the flag.
+	if (!service || (service === 'clerk' && !(await features()).clerk)) {
 		return jsonRpcError(id, -32602, `Unknown tool: ${toolName}`)
 	}
-	if (!features[service]) {
+	if (!plan[service]) {
 		return jsonRpcResult(
 			id,
 			toolTextResult(
@@ -786,7 +819,7 @@ async function callTool(
 		if (service === 'clerk') {
 			// The Clerk tools write into Vercel, so they also need Vercel in
 			// the plan; the token itself is checked by the tools that use it.
-			if (!features.vercel) {
+			if (!plan.vercel) {
 				return jsonRpcResult(
 					id,
 					toolTextResult(
@@ -831,7 +864,7 @@ async function callTool(
 			}
 			if (ENV_DIFF_TOOL_NAMES.has(toolName)) {
 				// The diff reads the repo too, with the user's GitHub account.
-				if (!features.github) {
+				if (!plan.github) {
 					return jsonRpcResult(
 						id,
 						toolTextResult(
@@ -968,8 +1001,14 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 
 	// A token outlives a cancelled plan, so every request re-checks which
 	// services the plan unlocks (cached per user).
-	const features = await getSubscriberFeatures(auth.userId)
-	if (!hasAnyFeature(features)) {
+	const plan = await getSubscriberFeatures(auth.userId)
+	const features = flaggedFeatures(plan)
+	// The flag is only evaluated here for a plan whose sole feature is a
+	// flagged one: any other feature already makes the subscription active.
+	const active =
+		hasAnyFeature({ ...plan, clerk: false }) ||
+		hasAnyFeature(await features())
+	if (!active) {
 		res.setHeader(
 			'WWW-Authenticate',
 			`${baseChallenge}, error="insufficient_scope", error_description="${INACTIVE_SUBSCRIPTION}"`,
@@ -985,7 +1024,12 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			)
 	}
 
-	const ctx: RequestContext = { userId: auth.userId, baseUrl, features }
+	const ctx: RequestContext = {
+		userId: auth.userId,
+		baseUrl,
+		plan,
+		features,
+	}
 
 	let body: unknown
 	try {

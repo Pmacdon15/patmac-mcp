@@ -42,6 +42,6 @@ export async function clerkToolsEnabled(): Promise<boolean> {
 	} catch {
 		return false
 	} finally {
-		if (timer) clearTimeout(timer)
+		clearTimeout(timer)
 	}
 }

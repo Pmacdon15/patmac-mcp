@@ -11,6 +11,12 @@ vi.mock('../lib/subscriber', () => ({
 	getSubscriberOauthToken: vi.fn(),
 }))
 
+// server/mcp reads the clerk-tools flag; keep the Flags SDK (and its
+// server-only import) out of these tests. The flag stays off.
+vi.mock('../lib/flags', () => ({
+	clerkToolsEnabled: vi.fn(async () => false),
+}))
+
 const CREDS = { token: 'vcp_test_token', teamId: null }
 
 describe('lib/oauth parseFlexibleBody', () => {
