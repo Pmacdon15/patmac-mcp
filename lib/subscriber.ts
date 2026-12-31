@@ -10,11 +10,11 @@ import {
 export { hasAnyFeature } from './services'
 
 /*
- * Paying subscribers sign in with Clerk and pay through Clerk Billing. They
- * never use the owner's credentials: their tools run with the GitHub and
- * Google accounts they connected to Clerk (and the Vercel token they saved),
- * and every request re-checks which services their plan unlocks. Each
- * service is locked behind its own Clerk Billing feature.
+ * Every user signs in with Clerk and pays through Clerk Billing. There are no
+ * server-wide credentials: tools run with the GitHub and Google accounts the
+ * user connected to Clerk (and the Vercel token they saved), and every
+ * request re-checks which services their plan unlocks. Each service is
+ * locked behind its own Clerk Billing feature.
  */
 
 /** What the Clerk session says about the person on the approval page. */
@@ -49,8 +49,8 @@ export function resetSubscriberCache(): void {
 }
 
 /**
- * The Clerk backend client, or null when CLERK_SECRET_KEY is not set. Loaded
- * on first use so the owner path never touches Clerk.
+ * The Clerk backend client, or null when CLERK_SECRET_KEY is not set (every
+ * check then fails closed). Loaded on first use.
  */
 export async function getClerkClient(): Promise<ClerkClient | null> {
 	const secretKey = process.env.CLERK_SECRET_KEY?.trim()

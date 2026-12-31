@@ -2,27 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
 	COLAB_TOOL_NAMES,
 	COLAB_TOOLS,
+	type ColabContext,
 	handleColabTool,
-	resetColabTokenCache,
 } from '../lib/colab'
 import { makeFetchResponse } from './helpers'
 
-const COLAB_SCOPE = 'https://www.googleapis.com/auth/colaboratory'
+const CTX: ColabContext = { accessToken: 'ya29.colab-access' }
 
-function tokenResponse(
-	overrides: Record<string, unknown> = {},
-	status = 200,
-): Response {
-	return makeFetchResponse(
-		{
-			access_token: 'ya29.colab-access',
-			expires_in: 3599,
-			scope: COLAB_SCOPE,
-			token_type: 'Bearer',
-			...overrides,
-		},
-		{ status },
-	)
+function callColab(
+	name: string,
+	args: Record<string, unknown>,
+	ctx: ColabContext = CTX,
+) {
+	return handleColabTool(name, args, ctx)
 }
 
 function mcpJsonResult(data: unknown, isError = false): Response {
@@ -47,23 +39,13 @@ function callInit(index: number): RequestInit {
 }
 
 describe('lib/colab', () => {
-	const originalEnv = { ...process.env }
-
 	beforeEach(() => {
-		process.env.GOOGLE_CLIENT_ID = 'client-id.apps.googleusercontent.com'
-		process.env.GOOGLE_CLIENT_SECRET = 'client-secret'
-		process.env.GOOGLE_REFRESH_TOKEN = '1//refresh'
-		process.env.COLAB_QUOTA_PROJECT = 'mcp-servers-for-pmacdon15'
-		delete process.env.COLAB_CLIENT_ID
-		delete process.env.COLAB_CLIENT_SECRET
-		delete process.env.COLAB_REFRESH_TOKEN
-		resetColabTokenCache()
 		vi.stubGlobal('fetch', vi.fn())
 	})
 
 	afterEach(() => {
-		process.env = { ...originalEnv }
 		vi.unstubAllGlobals()
+		vi.unstubAllEnvs()
 	})
 
 	it('exposes the 10 colab_* tools with expected annotations', () => {
@@ -95,50 +77,25 @@ describe('lib/colab', () => {
 		expect(byName.colab_execute_code.annotations.readOnlyHint).toBe(false)
 	})
 
-	it('reports missing env vars without calling fetch', async () => {
-		delete process.env.GOOGLE_CLIENT_SECRET
-		delete process.env.GOOGLE_REFRESH_TOKEN
-		delete process.env.COLAB_QUOTA_PROJECT
-		await expect(
-			handleColabTool('colab_get_subscription', {}),
-		).rejects.toThrow(
-			/not configured: set COLAB_CLIENT_SECRET \(or GOOGLE_CLIENT_SECRET\), COLAB_REFRESH_TOKEN \(or GOOGLE_REFRESH_TOKEN\), COLAB_QUOTA_PROJECT/,
-		)
-		expect(fetch).not.toHaveBeenCalled()
-	})
-
-	it('prefers COLAB_* OAuth overrides over GOOGLE_* defaults and caches token', async () => {
-		process.env.COLAB_CLIENT_ID = 'colab-client-id'
-		process.env.COLAB_CLIENT_SECRET = 'colab-client-secret'
-		process.env.COLAB_REFRESH_TOKEN = '1//colab-refresh'
-
+	it("calls Colab MCP with the user's access token and no quota project", async () => {
+		vi.stubEnv('COLAB_QUOTA_PROJECT', 'env-quota-project')
+		vi.stubEnv('COLAB_REFRESH_TOKEN', 'env-refresh')
 		const fetchMock = vi.mocked(fetch)
 		fetchMock
-			.mockResolvedValueOnce(tokenResponse())
 			.mockResolvedValueOnce(mcpJsonResult({ tier: 'PRO' }))
 			.mockResolvedValueOnce(mcpJsonResult({ runtimes: [] }))
 
-		const sub = await handleColabTool('colab_get_subscription', {})
+		const sub = await callColab('colab_get_subscription', {})
 		expect(sub).toEqual({ tier: 'PRO' })
 
-		const tokenBody = new URLSearchParams(String(callInit(0).body))
-		expect(Object.fromEntries(tokenBody)).toEqual({
-			client_id: 'colab-client-id',
-			client_secret: 'colab-client-secret',
-			grant_type: 'refresh_token',
-			refresh_token: '1//colab-refresh',
-		})
-
-		expect(fetchMock.mock.calls[1][0]).toBe(
+		expect(fetchMock.mock.calls[0][0]).toBe(
 			'https://colaboratory.googleapis.com/mcp',
 		)
-		const rpcHeaders = callInit(1).headers as Record<string, string>
+		const rpcHeaders = callInit(0).headers as Record<string, string>
 		expect(rpcHeaders.Authorization).toBe('Bearer ya29.colab-access')
-		expect(rpcHeaders['x-goog-user-project']).toBe(
-			'mcp-servers-for-pmacdon15',
-		)
+		expect('x-goog-user-project' in rpcHeaders).toBe(false)
 		expect(rpcHeaders.Accept).toBe('application/json, text/event-stream')
-		expect(JSON.parse(String(callInit(1).body))).toEqual({
+		expect(JSON.parse(String(callInit(0).body))).toEqual({
 			id: 1,
 			jsonrpc: '2.0',
 			method: 'tools/call',
@@ -148,61 +105,21 @@ describe('lib/colab', () => {
 			},
 		})
 
-		const runtimes = await handleColabTool('colab_list_runtimes', {})
+		const runtimes = await callColab('colab_list_runtimes', {})
 		expect(runtimes).toEqual({ runtimes: [] })
-		expect(fetchMock).toHaveBeenCalledTimes(3)
+		expect(fetchMock).toHaveBeenCalledTimes(2)
 	})
 
-	it('explains refused tokens, bad client, generic token errors, and missing scope', async () => {
-		const fetchMock = vi.mocked(fetch)
-		fetchMock.mockResolvedValueOnce(
-			tokenResponse(
-				{ access_token: undefined, error: 'invalid_grant' },
-				400,
-			),
-		)
+	it('refuses a call without a Google token and calls nothing', async () => {
 		await expect(
-			handleColabTool('colab_get_subscription', {}),
-		).rejects.toThrow(/refused the Colab refresh token/)
-
-		fetchMock.mockResolvedValueOnce(
-			tokenResponse(
-				{ access_token: undefined, error: 'invalid_client' },
-				401,
-			),
-		)
-		await expect(
-			handleColabTool('colab_get_subscription', {}),
-		).rejects.toThrow(/refused the Colab OAuth client/)
-
-		fetchMock.mockResolvedValueOnce(
-			tokenResponse(
-				{
-					access_token: undefined,
-					error: 'unauthorized_client',
-					error_description: 'Unauthorized',
-				},
-				400,
-			),
-		)
-		await expect(
-			handleColabTool('colab_get_subscription', {}),
-		).rejects.toThrow(/token exchange failed \(HTTP 400\): Unauthorized/)
-
-		fetchMock.mockResolvedValueOnce(
-			tokenResponse({
-				scope: 'https://www.googleapis.com/auth/webmasters.readonly',
-			}),
-		)
-		await expect(
-			handleColabTool('colab_get_subscription', {}),
-		).rejects.toThrow(/missing the Colab scope/)
+			callColab('colab_list_runtimes', {}, { accessToken: '' }),
+		).rejects.toThrow(/No Google account connected/)
+		expect(fetch).not.toHaveBeenCalled()
 	})
 
 	it('routes runtime and session tools cleanly', async () => {
 		const fetchMock = vi.mocked(fetch)
 		fetchMock
-			.mockResolvedValueOnce(tokenResponse())
 			.mockResolvedValueOnce(mcpJsonResult({ specs: ['cpu'] }))
 			.mockResolvedValueOnce(mcpJsonResult({ name: 'runtimes/r1' }))
 			.mockResolvedValueOnce(mcpJsonResult({ name: 'runtimes/r2' }))
@@ -213,75 +130,75 @@ describe('lib/colab', () => {
 			)
 			.mockResolvedValueOnce(mcpJsonResult({}))
 
-		expect(await handleColabTool('colab_list_runtime_specs', {})).toEqual({
+		expect(await callColab('colab_list_runtime_specs', {})).toEqual({
 			specs: ['cpu'],
 		})
 		expect(
-			await handleColabTool('colab_get_runtime', {
+			await callColab('colab_get_runtime', {
 				runtime: 'runtimes/r1',
 			}),
 		).toEqual({ name: 'runtimes/r1' })
 		expect(
-			await handleColabTool('colab_create_runtime', {
+			await callColab('colab_create_runtime', {
 				requestId: 'req-123',
 				runtime: { runtimeSpec: 'T4' },
 			}),
 		).toEqual({ name: 'runtimes/r2' })
 		expect(
-			await handleColabTool('colab_delete_runtime', {
+			await callColab('colab_delete_runtime', {
 				runtime: 'runtimes/r2',
 			}),
 		).toEqual({})
 		expect(
-			await handleColabTool('colab_list_sessions', {
+			await callColab('colab_list_sessions', {
 				runtime: 'runtimes/r1',
 			}),
 		).toEqual({ sessions: [] })
 		expect(
-			await handleColabTool('colab_create_session', {
+			await callColab('colab_create_session', {
 				runtime: 'runtimes/r1',
 				sessionId: 's1',
 			}),
 		).toEqual({ name: 'runtimes/r1/sessions/s1' })
 		expect(
-			await handleColabTool('colab_delete_session', {
+			await callColab('colab_delete_session', {
 				session: 'runtimes/r1/sessions/s1',
 			}),
 		).toEqual({})
 
-		expect(JSON.parse(String(callInit(2).body)).params).toEqual({
+		expect(JSON.parse(String(callInit(1).body)).params).toEqual({
 			arguments: {
 				name: 'runtimes/r1',
 			},
 			name: 'get_runtime',
 		})
-		expect(JSON.parse(String(callInit(3).body)).params).toEqual({
+		expect(JSON.parse(String(callInit(2).body)).params).toEqual({
 			arguments: {
 				requestId: 'req-123',
 				runtime: { runtimeSpec: 'T4' },
 			},
 			name: 'create_runtime',
 		})
-		expect(JSON.parse(String(callInit(4).body)).params).toEqual({
+		expect(JSON.parse(String(callInit(3).body)).params).toEqual({
 			arguments: {
 				name: 'runtimes/r2',
 			},
 			name: 'delete_runtime',
 		})
-		expect(JSON.parse(String(callInit(5).body)).params).toEqual({
+		expect(JSON.parse(String(callInit(4).body)).params).toEqual({
 			arguments: {
 				parent: 'runtimes/r1',
 			},
 			name: 'list_sessions',
 		})
-		expect(JSON.parse(String(callInit(6).body)).params).toEqual({
+		expect(JSON.parse(String(callInit(5).body)).params).toEqual({
 			arguments: {
 				parent: 'runtimes/r1',
 				sessionId: 's1',
 			},
 			name: 'create_session',
 		})
-		expect(JSON.parse(String(callInit(7).body)).params).toEqual({
+		expect(JSON.parse(String(callInit(6).body)).params).toEqual({
 			arguments: {
 				name: 'runtimes/r1/sessions/s1',
 			},
@@ -292,13 +209,13 @@ describe('lib/colab', () => {
 	it('validates colab_execute_code targets and supports both session and runtime', async () => {
 		const fetchMock = vi.mocked(fetch)
 		await expect(
-			handleColabTool('colab_execute_code', { code: '' }),
+			callColab('colab_execute_code', { code: '' }),
 		).rejects.toThrow(/code/)
 		await expect(
-			handleColabTool('colab_execute_code', { code: 'print(1)' }),
+			callColab('colab_execute_code', { code: 'print(1)' }),
 		).rejects.toThrow(/exactly one/)
 		await expect(
-			handleColabTool('colab_execute_code', {
+			callColab('colab_execute_code', {
 				code: 'print(1)',
 				runtime: 'runtimes/r1',
 				session: 'runtimes/r1/sessions/s1',
@@ -307,18 +224,17 @@ describe('lib/colab', () => {
 		expect(fetchMock).not.toHaveBeenCalled()
 
 		fetchMock
-			.mockResolvedValueOnce(tokenResponse())
 			.mockResolvedValueOnce(mcpJsonResult({ stdout: '1\n' }))
 			.mockResolvedValueOnce(mcpJsonResult({ stdout: '2\n' }))
 
 		expect(
-			await handleColabTool('colab_execute_code', {
+			await callColab('colab_execute_code', {
 				code: 'print(1)',
 				executionId: 'exec-1',
 				session: 'runtimes/r1/sessions/s1',
 			}),
 		).toEqual({ stdout: '1\n' })
-		expect(JSON.parse(String(callInit(1).body)).params).toEqual({
+		expect(JSON.parse(String(callInit(0).body)).params).toEqual({
 			arguments: {
 				code: 'print(1)',
 				executionId: 'exec-1',
@@ -328,12 +244,12 @@ describe('lib/colab', () => {
 		})
 
 		expect(
-			await handleColabTool('colab_execute_code', {
+			await callColab('colab_execute_code', {
 				code: 'print(2)',
 				runtime: 'runtimes/r1',
 			}),
 		).toEqual({ stdout: '2\n' })
-		expect(JSON.parse(String(callInit(2).body)).params).toEqual({
+		expect(JSON.parse(String(callInit(1).body)).params).toEqual({
 			arguments: {
 				code: 'print(2)',
 				runtime: 'runtimes/r1',
@@ -345,7 +261,6 @@ describe('lib/colab', () => {
 	it('parses SSE event-stream responses, structuredContent, and plain text', async () => {
 		const fetchMock = vi.mocked(fetch)
 		fetchMock
-			.mockResolvedValueOnce(tokenResponse())
 			.mockResolvedValueOnce(
 				makeFetchResponse(
 					'event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"tier":"PRO+"}}}\n\ndata: [DONE]\n',
@@ -359,21 +274,18 @@ describe('lib/colab', () => {
 				}),
 			)
 
-		expect(await handleColabTool('colab_get_subscription', {})).toEqual({
+		expect(await callColab('colab_get_subscription', {})).toEqual({
 			tier: 'PRO+',
 		})
-		expect(await handleColabTool('colab_list_runtimes', {})).toBe(
-			'plain output',
+		expect(await callColab('colab_list_runtimes', {})).toBe('plain output')
+		await expect(callColab('colab_list_runtimes', {})).rejects.toThrow(
+			/empty event stream/,
 		)
-		await expect(
-			handleColabTool('colab_list_runtimes', {}),
-		).rejects.toThrow(/empty event stream/)
 	})
 
-	it('handles HTTP errors, 401 cache invalidation, RPC errors, and tool isError', async () => {
+	it('handles HTTP errors, RPC errors, and tool isError', async () => {
 		const fetchMock = vi.mocked(fetch)
 		fetchMock
-			.mockResolvedValueOnce(tokenResponse({ expires_in: undefined }))
 			.mockResolvedValueOnce(
 				makeFetchResponse(
 					{ error: { message: 'Permission denied' } },
@@ -384,7 +296,7 @@ describe('lib/colab', () => {
 				makeFetchResponse('unauthorized', { status: 401 }),
 			)
 			.mockResolvedValueOnce(
-				tokenResponse({ access_token: 'ya29.fresh' }),
+				makeFetchResponse('upstream down', { status: 502 }),
 			)
 			.mockResolvedValueOnce(
 				makeFetchResponse({
@@ -393,88 +305,50 @@ describe('lib/colab', () => {
 					jsonrpc: '2.0',
 				}),
 			)
+			.mockResolvedValueOnce(
+				makeFetchResponse({ error: {}, id: 1, jsonrpc: '2.0' }),
+			)
 			.mockResolvedValueOnce(mcpJsonResult('Kernel crashed', true))
 
-		await expect(
-			handleColabTool('colab_get_subscription', {}),
-		).rejects.toThrow(
-			/HTTP 403: Permission denied\. Check that colaboratory\.googleapis\.com is enabled on mcp-servers-for-pmacdon15/,
+		await expect(callColab('colab_get_subscription', {})).rejects.toThrow(
+			/HTTP 403: Permission denied\. Your connected Google account may not allow Colab access/,
 		)
 
-		await expect(
-			handleColabTool('colab_get_subscription', {}),
-		).rejects.toThrow(/HTTP 401: unauthorized/)
+		await expect(callColab('colab_get_subscription', {})).rejects.toThrow(
+			/HTTP 401: unauthorized\. Your connected Google account/,
+		)
 
-		await expect(
-			handleColabTool('colab_get_subscription', {}),
-		).rejects.toThrow(/MCP error \(-32602\): Bad param/)
+		const plain = await callColab('colab_get_subscription', {}).catch(
+			(e: Error) => e,
+		)
+		expect(String(plain)).toContain('HTTP 502: upstream down.')
+		expect(String(plain)).not.toContain('connected Google account')
 
-		expect(
-			(callInit(4).headers as Record<string, string>).Authorization,
-		).toBe('Bearer ya29.fresh')
+		await expect(callColab('colab_get_subscription', {})).rejects.toThrow(
+			/MCP error \(-32602\): Bad param/,
+		)
 
-		await expect(
-			handleColabTool('colab_get_subscription', {}),
-		).rejects.toThrow(/Kernel crashed/)
+		await expect(callColab('colab_get_subscription', {})).rejects.toThrow(
+			/MCP error \(-32000\): Unknown error/,
+		)
+
+		await expect(callColab('colab_get_subscription', {})).rejects.toThrow(
+			/Kernel crashed/,
+		)
 	})
 
 	it('rejects invalid input types and unknown tool names', async () => {
 		await expect(
-			handleColabTool('colab_create_runtime', { runtime: 'bad' }),
+			callColab('colab_create_runtime', { runtime: 'bad' }),
 		).rejects.toThrow(/object field: runtime/)
 		await expect(
-			handleColabTool('colab_get_runtime', { runtime: '   ' }),
+			callColab('colab_get_runtime', { runtime: '   ' }),
 		).rejects.toThrow(/runtime/)
 		await expect(
-			handleColabTool('colab_get_runtime', { runtime: 'x'.repeat(4097) }),
+			callColab('colab_get_runtime', { runtime: 'x'.repeat(4097) }),
 		).rejects.toThrow(/longer than/)
-		await expect(handleColabTool('colab_unknown', {})).rejects.toThrow(
+		await expect(callColab('colab_unknown', {})).rejects.toThrow(
 			/Unknown Colab tool/,
-		)
-	})
-
-	it('runs with a subscriber access token: no owner env, no quota project', async () => {
-		delete process.env.GOOGLE_CLIENT_ID
-		delete process.env.GOOGLE_REFRESH_TOKEN
-		delete process.env.COLAB_QUOTA_PROJECT
-		vi.mocked(fetch).mockResolvedValueOnce(mcpJsonResult({ tier: 'pro' }))
-		await expect(
-			handleColabTool(
-				'colab_get_subscription',
-				{},
-				{
-					accessToken: 'ya29.subscriber',
-				},
-			),
-		).resolves.toEqual({ tier: 'pro' })
-		expect(fetch).toHaveBeenCalledTimes(1)
-		const headers = callInit(0).headers as Record<string, string>
-		expect(headers.Authorization).toBe('Bearer ya29.subscriber')
-		expect('x-goog-user-project' in headers).toBe(false)
-	})
-
-	it("explains a subscriber's refused Google token without owner hints", async () => {
-		for (const status of [401, 403]) {
-			vi.mocked(fetch).mockResolvedValueOnce(
-				makeFetchResponse({ error: { message: 'denied' } }, { status }),
-			)
-			const err = await handleColabTool(
-				'colab_list_runtimes',
-				{},
-				{ accessToken: 'ya29.subscriber' },
-			).catch((e: Error) => e)
-			expect(String(err)).toContain(`HTTP ${status}: denied`)
-			expect(String(err)).toContain('Your connected Google account')
-			expect(String(err)).not.toContain('mcp-servers-for-pmacdon15')
-		}
-		// The owner's cached token is untouched by a subscriber's 401.
-		vi.mocked(fetch)
-			.mockResolvedValueOnce(tokenResponse())
-			.mockResolvedValueOnce(mcpJsonResult([]))
-		await handleColabTool('colab_list_runtimes', {})
-		const ownerHeaders = callInit(3).headers as Record<string, string>
-		expect(ownerHeaders['x-goog-user-project']).toBe(
-			'mcp-servers-for-pmacdon15',
 		)
 	})
 })

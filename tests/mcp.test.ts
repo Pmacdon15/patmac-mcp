@@ -28,7 +28,7 @@ const BASE_HEADERS = {
 	'x-forwarded-host': 'gh-mcp.patmac.ca',
 }
 
-function authHeaders(token = AUTH_SECRET) {
+function authHeaders(token: string) {
 	return {
 		...BASE_HEADERS,
 		authorization: `Bearer ${token}`,
@@ -36,17 +36,114 @@ function authHeaders(token = AUTH_SECRET) {
 	}
 }
 
-describe('api/mcp', () => {
-	const originalEnv = { ...process.env }
+const USER = 'user_paid'
+const GITHUB_TOOL_NAMES = [
+	'commit_signed_files',
+	'get_branch_head',
+	'archive_repository',
+	'unarchive_repository',
+]
+const SEARCH_CONSOLE_TOOL_NAMES = [
+	'search_console_list_sites',
+	'search_console_search_analytics',
+	'search_console_inspect_url',
+	'search_console_list_sitemaps',
+]
+const ALL = {
+	github: true,
+	vercel: true,
+	search_console: true,
+	colab: true,
+}
+const NONE = {
+	github: false,
+	vercel: false,
+	search_console: false,
+	colab: false,
+}
 
+function userToken(claims: Record<string, unknown> = {}) {
+	return signToken(
+		{
+			typ: 'access',
+			client_id: 'mcp-client',
+			scope: 'github:commit offline_access',
+			sub: USER,
+			role: 'subscriber',
+			exp: Math.floor(Date.now() / 1000) + 300,
+			...claims,
+		},
+		AUTH_SECRET,
+	)
+}
+
+async function call(
+	body: unknown,
+	token = userToken(),
+): Promise<{
+	statusCode: number
+	headers: Record<string, unknown>
+	body: unknown
+}> {
+	const res = createMockRes()
+	await mcpHandler(
+		createMockReq({
+			method: 'POST',
+			headers: authHeaders(token),
+			body,
+		}),
+		res.res,
+	)
+	return res.state
+}
+
+function toolCall(name: string, args: Record<string, unknown> = {}) {
+	return {
+		jsonrpc: '2.0',
+		id: 7,
+		method: 'tools/call',
+		params: { name, arguments: args },
+	}
+}
+
+function toolText(body: unknown) {
+	const result = (
+		body as {
+			result: { isError?: boolean; content: Array<{ text: string }> }
+		}
+	).result
+	return {
+		isError: result.isError === true,
+		text: result.content[0].text,
+	}
+}
+
+describe('api/mcp', () => {
 	beforeEach(() => {
-		process.env.MCP_AUTH_TOKEN = AUTH_SECRET
-		process.env.GITHUB_TOKEN = 'ghp_test_token'
+		vi.stubEnv('MCP_AUTH_TOKEN', AUTH_SECRET)
+		// Env credentials the server must never read: any use would show up
+		// as one of these values in a request.
+		vi.stubEnv('GITHUB_TOKEN', 'ghp_env_token')
+		vi.stubEnv('GOOGLE_CLIENT_ID', 'env-client')
+		vi.stubEnv('GOOGLE_CLIENT_SECRET', 'env-secret')
+		vi.stubEnv('GOOGLE_REFRESH_TOKEN', 'env-refresh')
+		vi.stubEnv('VERCEL_TOKEN', 'env_vercel_token')
+		vi.stubEnv('VERCEL_TEAM_ID', 'team_env')
+		vi.stubEnv('COLAB_QUOTA_PROJECT', 'env-quota-project')
 		vi.stubGlobal('fetch', vi.fn())
+		vi.mocked(getSubscriberFeatures).mockResolvedValue({ ...ALL })
+		vi.mocked(getSubscriberOauthToken).mockImplementation(
+			async (_userId, provider) =>
+				provider === 'github' ? 'gho_user' : 'ya29.user',
+		)
+		vi.mocked(getVercelTokenForUser).mockResolvedValue({
+			token: 'user_vercel_token',
+			teamId: 'team_user',
+		})
 	})
 
 	afterEach(() => {
-		process.env = { ...originalEnv }
+		vi.unstubAllEnvs()
 		vi.unstubAllGlobals()
 	})
 
@@ -61,11 +158,12 @@ describe('api/mcp', () => {
 		expect(getRes.state.statusCode).toBe(405)
 	})
 
-	it('returns 500 when MCP_AUTH_TOKEN is missing', async () => {
-		delete process.env.MCP_AUTH_TOKEN
+	it('returns 500 when the signing secret (MCP_AUTH_TOKEN) is missing', async () => {
+		vi.stubEnv('MCP_AUTH_TOKEN', '')
 		const res = createMockRes()
 		await mcpHandler(createMockReq({ method: 'POST', body: {} }), res.res)
 		expect(res.state.statusCode).toBe(500)
+		expect(JSON.stringify(res.state.body)).toContain('signing secret')
 	})
 
 	it('returns 401 with WWW-Authenticate resource_metadata when missing or invalid token', async () => {
@@ -101,23 +199,48 @@ describe('api/mcp', () => {
 		)
 	})
 
-	it('accepts both raw MCP_AUTH_TOKEN and signed OAuth access_token', async () => {
-		const rawRes = createMockRes()
-		await mcpHandler(
-			createMockReq({
-				method: 'POST',
-				headers: authHeaders(AUTH_SECRET),
-				body: { jsonrpc: '2.0', id: 1, method: 'ping' },
-			}),
-			rawRes.res,
-		)
-		expect(rawRes.state.statusCode).toBe(200)
-		expect(rawRes.state.body).toEqual({ jsonrpc: '2.0', id: 1, result: {} })
-
-		const oauthToken = signToken(
-			{ typ: 'access', exp: Math.floor(Date.now() / 1000) + 300 },
+	it('never accepts the signing secret itself, or tokens without a Clerk user', async () => {
+		const tokens = [
 			AUTH_SECRET,
-		)
+			// An old owner-style token: signed, but names no user.
+			signToken(
+				{ typ: 'access', exp: Math.floor(Date.now() / 1000) + 300 },
+				AUTH_SECRET,
+			),
+			// A refresh token is not an access token.
+			userToken({ typ: 'refresh' }),
+			// An expired access token.
+			userToken({ exp: Math.floor(Date.now() / 1000) - 1 }),
+			// Signed with another secret.
+			signToken(
+				{
+					typ: 'access',
+					sub: USER,
+					exp: Math.floor(Date.now() / 1000) + 300,
+				},
+				'another-secret',
+			),
+		]
+		for (const token of tokens) {
+			const res = createMockRes()
+			await mcpHandler(
+				createMockReq({
+					method: 'POST',
+					headers: authHeaders(token),
+					body: { jsonrpc: '2.0', id: 1, method: 'ping' },
+				}),
+				res.res,
+			)
+			expect(res.state.statusCode).toBe(401)
+			expect(String(res.state.headers['www-authenticate'])).toContain(
+				'error="invalid_token"',
+			)
+		}
+		expect(getSubscriberFeatures).not.toHaveBeenCalled()
+	})
+
+	it("serves initialize to a signed-in user's access token", async () => {
+		const oauthToken = userToken()
 		const oauthRes = createMockRes()
 		await mcpHandler(
 			createMockReq({
@@ -158,7 +281,7 @@ describe('api/mcp', () => {
 		await mcpHandler(
 			createMockReq({
 				method: 'POST',
-				headers: authHeaders(),
+				headers: authHeaders(userToken()),
 				body: { jsonrpc: '2.0', method: 'notifications/initialized' },
 			}),
 			notif.res,
@@ -169,7 +292,7 @@ describe('api/mcp', () => {
 		await mcpHandler(
 			createMockReq({
 				method: 'POST',
-				headers: authHeaders(),
+				headers: authHeaders(userToken()),
 				body: [
 					{ jsonrpc: '2.0', id: 1, method: 'ping' },
 					{ jsonrpc: '2.0', method: 'notifications/initialized' },
@@ -186,7 +309,7 @@ describe('api/mcp', () => {
 		await mcpHandler(
 			createMockReq({
 				method: 'POST',
-				headers: authHeaders(),
+				headers: authHeaders(userToken()),
 				body: '{bad',
 			}),
 			badJson.res,
@@ -197,7 +320,7 @@ describe('api/mcp', () => {
 		await mcpHandler(
 			createMockReq({
 				method: 'POST',
-				headers: authHeaders(),
+				headers: authHeaders(userToken()),
 				body: { jsonrpc: '2.0', id: 3, method: 'tools/list' },
 			}),
 			list.res,
@@ -219,7 +342,7 @@ describe('api/mcp', () => {
 		await mcpHandler(
 			createMockReq({
 				method: 'POST',
-				headers: authHeaders(),
+				headers: authHeaders(userToken()),
 				body: {
 					jsonrpc: '2.0',
 					id: 4,
@@ -237,7 +360,7 @@ describe('api/mcp', () => {
 		await mcpHandler(
 			createMockReq({
 				method: 'POST',
-				headers: authHeaders(),
+				headers: authHeaders(userToken()),
 				body: { jsonrpc: '2.0', id: 5, method: 'nope/method' },
 			}),
 			unknownMethod.res,
@@ -271,7 +394,7 @@ describe('api/mcp', () => {
 		await mcpHandler(
 			createMockReq({
 				method: 'POST',
-				headers: authHeaders(),
+				headers: authHeaders(userToken()),
 				body: {
 					jsonrpc: '2.0',
 					id: 5,
@@ -340,7 +463,7 @@ describe('api/mcp', () => {
 		await mcpHandler(
 			createMockReq({
 				method: 'POST',
-				headers: authHeaders(),
+				headers: authHeaders(userToken()),
 				body: {
 					jsonrpc: '2.0',
 					id: 6,
@@ -393,53 +516,95 @@ describe('api/mcp', () => {
 		})
 	})
 
-	it('explains GitHub token permission errors clearly', async () => {
-		vi.mocked(fetch).mockResolvedValueOnce(
-			makeFetchResponse({
-				errors: [
-					{
-						message:
-							'Resource not accessible by personal access token',
-					},
-				],
-			}),
-		)
-
-		const res = createMockRes()
-		await mcpHandler(
-			createMockReq({
-				method: 'POST',
-				headers: authHeaders(),
-				body: {
-					jsonrpc: '2.0',
-					id: 9,
-					method: 'tools/call',
-					params: {
-						name: 'get_branch_head',
-						arguments: {
-							owner: 'Pmacdon15',
-							repo: 'patmac-mcp',
-							branch: 'main',
-						},
-					},
-				},
-			}),
-			res.res,
-		)
-
-		const body = res.state.body as {
-			result: { isError: boolean; content: { text: string }[] }
+	it('reports GitHub and argument problems as tool errors', async () => {
+		const fetchMock = vi.mocked(fetch)
+		fetchMock
+			.mockResolvedValueOnce(
+				makeFetchResponse('bad gateway', { status: 502 }),
+			)
+			.mockResolvedValueOnce(makeFetchResponse({}))
+			.mockResolvedValueOnce(
+				makeFetchResponse({ data: { repository: null } }),
+			)
+			.mockResolvedValueOnce(
+				makeFetchResponse({ data: { repository: { ref: null } } }),
+			)
+		const head = { owner: 'o', repo: 'r', branch: 'main' }
+		const commit = {
+			owner: 'o',
+			repo: 'r',
+			branch: 'main',
+			message: 'm',
+			expectedHeadOid: 'abc',
 		}
-		expect(body.result.isError).toBe(true)
-		expect(body.result.content[0].text).toContain(
-			'GITHUB_TOKEN lacks permission',
-		)
-		expect(body.result.content[0].text).toContain(
-			'Contents: Read and write',
-		)
+		const cases: Array<[string, Record<string, unknown>, RegExp]> = [
+			['get_branch_head', head, /GraphQL HTTP 502: bad gateway/],
+			['get_branch_head', head, /did not include data/],
+			['get_branch_head', head, /Repository not found or inaccessible/],
+			['get_branch_head', head, /Branch not found: o\/r@main/],
+			['get_branch_head', { owner: 'o', repo: 'r' }, /field: branch/],
+			['commit_signed_files', { ...commit, message: ' ' }, /message/],
+			[
+				'commit_signed_files',
+				{ ...commit, additions: 'x' },
+				/must be an array/,
+			],
+			[
+				'commit_signed_files',
+				{ ...commit, additions: [{ path: '' }] },
+				/non-empty string 'path'/,
+			],
+			[
+				'commit_signed_files',
+				{ ...commit, deletions: 'x' },
+				/must be an array/,
+			],
+			[
+				'commit_signed_files',
+				{ ...commit, deletions: [{}] },
+				/non-empty string 'path'/,
+			],
+			['commit_signed_files', commit, /At least one entry/],
+		]
+		for (const [name, args, message] of cases) {
+			const result = toolText((await call(toolCall(name, args))).body)
+			expect(result.isError, String(message)).toBe(true)
+			expect(result.text).toMatch(message)
+		}
+		expect(fetchMock).toHaveBeenCalledTimes(4)
 	})
 
-	it('surfaces GraphQL errors and missing GITHUB_TOKEN as MCP tool isError results', async () => {
+	it('answers invalid JSON-RPC messages and notifications', async () => {
+		const invalid = await call({ jsonrpc: '1.0', id: 1, method: 'ping' })
+		expect(invalid.body).toMatchObject({
+			error: { code: -32600, message: 'Invalid Request' },
+		})
+		const notification = await call({ jsonrpc: '2.0', method: 'nope' })
+		expect(notification.statusCode).toBe(202)
+		const emptyBatch = await call([])
+		expect(emptyBatch.statusCode).toBe(400)
+		const notifications = await call([
+			{ jsonrpc: '2.0', method: 'notifications/initialized' },
+		])
+		expect(notifications.statusCode).toBe(202)
+	})
+
+	it('refuses a malformed Authorization header', async () => {
+		for (const authorization of ['Basic abc', 'Bearer    ']) {
+			const res = createMockRes()
+			await mcpHandler(
+				createMockReq({
+					method: 'POST',
+					headers: { ...BASE_HEADERS, authorization },
+					body: { jsonrpc: '2.0', id: 1, method: 'ping' },
+				}),
+				res.res,
+			)
+			expect(res.state.statusCode).toBe(401)
+		}
+	})
+
+	it('surfaces GraphQL errors as MCP tool isError results', async () => {
 		vi.mocked(fetch).mockResolvedValueOnce(
 			makeFetchResponse({
 				errors: [{ message: 'Bad credentials' }],
@@ -450,7 +615,7 @@ describe('api/mcp', () => {
 		await mcpHandler(
 			createMockReq({
 				method: 'POST',
-				headers: authHeaders(),
+				headers: authHeaders(userToken()),
 				body: {
 					jsonrpc: '2.0',
 					id: 7,
@@ -479,35 +644,9 @@ describe('api/mcp', () => {
 				],
 			},
 		})
-
-		delete process.env.GITHUB_TOKEN
-		const noToken = createMockRes()
-		await mcpHandler(
-			createMockReq({
-				method: 'POST',
-				headers: authHeaders(),
-				body: {
-					jsonrpc: '2.0',
-					id: 8,
-					method: 'tools/call',
-					params: {
-						name: 'get_branch_head',
-						arguments: {
-							owner: 'Pmacdon15',
-							repo: 'patmac-mcp',
-							branch: 'main',
-						},
-					},
-				},
-			}),
-			noToken.res,
-		)
-		expect(noToken.state.body).toMatchObject({
-			result: { isError: true },
-		})
 	})
 
-	it('executes archive_repository through tools/call with GITHUB_TOKEN', async () => {
+	it("executes archive_repository through tools/call with the user's GitHub token", async () => {
 		const fetchMock = vi.mocked(fetch)
 		fetchMock
 			.mockResolvedValueOnce(
@@ -529,7 +668,7 @@ describe('api/mcp', () => {
 		await mcpHandler(
 			createMockReq({
 				method: 'POST',
-				headers: authHeaders(),
+				headers: authHeaders(userToken()),
 				body: {
 					jsonrpc: '2.0',
 					id: 9,
@@ -560,190 +699,7 @@ describe('api/mcp', () => {
 		const patchInit = fetchMock.mock.calls[1][1] ?? {}
 		expect(
 			(patchInit.headers as Record<string, string>).Authorization,
-		).toBe('Bearer ghp_test_token')
-	})
-
-	it('routes search_console_* tools without needing GITHUB_TOKEN', async () => {
-		delete process.env.GITHUB_TOKEN
-		delete process.env.GOOGLE_CLIENT_ID
-		delete process.env.GOOGLE_CLIENT_SECRET
-		delete process.env.GOOGLE_REFRESH_TOKEN
-
-		const res = createMockRes()
-		await mcpHandler(
-			createMockReq({
-				method: 'POST',
-				headers: authHeaders(),
-				body: {
-					jsonrpc: '2.0',
-					id: 10,
-					method: 'tools/call',
-					params: {
-						name: 'search_console_list_sites',
-						arguments: {},
-					},
-				},
-			}),
-			res.res,
-		)
-
-		const body = res.state.body as {
-			result: { isError?: boolean; content: Array<{ text: string }> }
-		}
-		expect(body.result.isError).toBe(true)
-		expect(body.result.content[0].text).toContain(
-			'Search Console is not configured: set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN',
-		)
-		expect(fetch).not.toHaveBeenCalled()
-	})
-
-	it('routes colab_* tools without needing GITHUB_TOKEN', async () => {
-		delete process.env.GITHUB_TOKEN
-		delete process.env.GOOGLE_CLIENT_ID
-		delete process.env.GOOGLE_CLIENT_SECRET
-		delete process.env.GOOGLE_REFRESH_TOKEN
-		delete process.env.COLAB_CLIENT_ID
-		delete process.env.COLAB_CLIENT_SECRET
-		delete process.env.COLAB_REFRESH_TOKEN
-		delete process.env.COLAB_QUOTA_PROJECT
-
-		const res = createMockRes()
-		await mcpHandler(
-			createMockReq({
-				method: 'POST',
-				headers: authHeaders(),
-				body: {
-					jsonrpc: '2.0',
-					id: 11,
-					method: 'tools/call',
-					params: {
-						name: 'colab_get_subscription',
-						arguments: {},
-					},
-				},
-			}),
-			res.res,
-		)
-
-		const body = res.state.body as {
-			result: { isError?: boolean; content: Array<{ text: string }> }
-		}
-		expect(body.result.isError).toBe(true)
-		expect(body.result.content[0].text).toContain(
-			'Google Colab is not configured:',
-		)
-		expect(fetch).not.toHaveBeenCalled()
-	})
-})
-
-describe('api/mcp for subscribers', () => {
-	const originalEnv = { ...process.env }
-	const USER = 'user_paid'
-	const GITHUB_TOOL_NAMES = [
-		'commit_signed_files',
-		'get_branch_head',
-		'archive_repository',
-		'unarchive_repository',
-	]
-	const SEARCH_CONSOLE_TOOL_NAMES = [
-		'search_console_list_sites',
-		'search_console_search_analytics',
-		'search_console_inspect_url',
-		'search_console_list_sitemaps',
-	]
-	const ALL = {
-		github: true,
-		vercel: true,
-		search_console: true,
-		colab: true,
-	}
-	const NONE = {
-		github: false,
-		vercel: false,
-		search_console: false,
-		colab: false,
-	}
-
-	function subscriberToken(claims: Record<string, unknown> = {}) {
-		return signToken(
-			{
-				typ: 'access',
-				client_id: 'mcp-sub',
-				scope: 'github:commit offline_access',
-				sub: USER,
-				role: 'subscriber',
-				exp: Math.floor(Date.now() / 1000) + 300,
-				...claims,
-			},
-			AUTH_SECRET,
-		)
-	}
-
-	async function call(
-		body: unknown,
-		token = subscriberToken(),
-	): Promise<{
-		statusCode: number
-		headers: Record<string, unknown>
-		body: unknown
-	}> {
-		const res = createMockRes()
-		await mcpHandler(
-			createMockReq({
-				method: 'POST',
-				headers: authHeaders(token),
-				body,
-			}),
-			res.res,
-		)
-		return res.state
-	}
-
-	function toolCall(name: string, args: Record<string, unknown> = {}) {
-		return {
-			jsonrpc: '2.0',
-			id: 7,
-			method: 'tools/call',
-			params: { name, arguments: args },
-		}
-	}
-
-	function toolText(body: unknown) {
-		const result = (
-			body as {
-				result: { isError?: boolean; content: Array<{ text: string }> }
-			}
-		).result
-		return {
-			isError: result.isError === true,
-			text: result.content[0].text,
-		}
-	}
-
-	beforeEach(() => {
-		process.env.MCP_AUTH_TOKEN = AUTH_SECRET
-		process.env.GITHUB_TOKEN = 'ghp_owner_token'
-		process.env.GOOGLE_CLIENT_ID = 'owner-client'
-		process.env.GOOGLE_CLIENT_SECRET = 'owner-secret'
-		process.env.GOOGLE_REFRESH_TOKEN = 'owner-refresh'
-		vi.stubGlobal('fetch', vi.fn())
-		process.env.VERCEL_TOKEN = 'owner_vercel_token'
-		process.env.VERCEL_TEAM_ID = 'team_owner'
-		process.env.COLAB_QUOTA_PROJECT = 'owner-quota-project'
-		vi.mocked(getSubscriberFeatures).mockResolvedValue({ ...ALL })
-		vi.mocked(getSubscriberOauthToken).mockImplementation(
-			async (_userId, provider) =>
-				provider === 'github' ? 'gho_subscriber' : 'ya29.subscriber',
-		)
-		vi.mocked(getVercelTokenForUser).mockResolvedValue({
-			token: 'sub_vercel_token',
-			teamId: 'team_sub',
-		})
-	})
-
-	afterEach(() => {
-		process.env = { ...originalEnv }
-		vi.unstubAllGlobals()
+		).toBe('Bearer gho_user')
 	})
 
 	function listedTools(body: unknown) {
@@ -781,7 +737,7 @@ describe('api/mcp for subscribers', () => {
 		expect(getSubscriberFeatures).toHaveBeenCalledWith(USER)
 	})
 
-	it("lists only the tools of the services in the subscriber's plan", async () => {
+	it("lists only the tools of the services in the user's plan", async () => {
 		vi.mocked(getSubscriberFeatures).mockResolvedValue({
 			...NONE,
 			github: true,
@@ -859,11 +815,11 @@ describe('api/mcp for subscribers', () => {
 		expect(fetch).not.toHaveBeenCalled()
 	})
 
-	it('refuses tokens that claim a subscriber without naming one', async () => {
+	it('refuses tokens that name no Clerk user', async () => {
 		for (const token of [
-			subscriberToken({ sub: undefined }),
-			subscriberToken({ sub: '' }),
-			subscriberToken({ sub: 42 }),
+			userToken({ sub: undefined }),
+			userToken({ sub: '' }),
+			userToken({ sub: 42 }),
 		]) {
 			const res = await call(
 				{ jsonrpc: '2.0', id: 1, method: 'ping' },
@@ -877,17 +833,17 @@ describe('api/mcp for subscribers', () => {
 		expect(getSubscriberFeatures).not.toHaveBeenCalled()
 	})
 
-	it('treats a token with a subject but no role as a subscriber', async () => {
+	it('accepts a token with a Clerk user but no role', async () => {
 		const res = await call(
 			{ jsonrpc: '2.0', id: 1, method: 'tools/list' },
-			subscriberToken({ role: undefined }),
+			userToken({ role: undefined }),
 		)
 		const tools = (res.body as { result: { tools: unknown[] } }).result
 			.tools
 		expect(tools.length).toBeGreaterThan(GITHUB_TOOL_NAMES.length)
 	})
 
-	it("runs get_branch_head with the subscriber's GitHub token, never GITHUB_TOKEN", async () => {
+	it("runs get_branch_head with the user's GitHub token, never GITHUB_TOKEN", async () => {
 		vi.mocked(fetch).mockResolvedValueOnce(
 			makeFetchResponse({
 				data: {
@@ -921,11 +877,11 @@ describe('api/mcp for subscribers', () => {
 		)
 		const init = vi.mocked(fetch).mock.calls[0][1] ?? {}
 		expect((init.headers as Record<string, string>).Authorization).toBe(
-			'Bearer gho_subscriber',
+			'Bearer gho_user',
 		)
 	})
 
-	it("commits and archives with the subscriber's GitHub token", async () => {
+	it("commits and archives with the user's GitHub token", async () => {
 		const fetchMock = vi.mocked(fetch)
 		fetchMock.mockResolvedValueOnce(
 			makeFetchResponse({
@@ -964,18 +920,18 @@ describe('api/mcp for subscribers', () => {
 		)
 		const result = toolText(archive.body)
 		expect(result.isError).toBe(true)
-		expect(result.text).toContain('your connected GitHub account needs')
+		expect(result.text).toContain('Your connected GitHub account needs')
 		expect(result.text).not.toContain('GITHUB_TOKEN')
 
 		for (const [, init] of fetchMock.mock.calls) {
 			expect(
 				(init?.headers as Record<string, string> | undefined)
 					?.Authorization,
-			).toBe('Bearer gho_subscriber')
+			).toBe('Bearer gho_user')
 		}
 	})
 
-	it("explains GitHub permission errors in terms of the subscriber's account", async () => {
+	it("explains GitHub permission errors in terms of the user's account", async () => {
 		vi.mocked(fetch).mockResolvedValueOnce(
 			makeFetchResponse({
 				errors: [{ message: 'Resource not accessible by integration' }],
@@ -996,7 +952,7 @@ describe('api/mcp for subscribers', () => {
 		expect(result.text).not.toContain('GITHUB_TOKEN')
 	})
 
-	it("runs Search Console tools with the subscriber's Google token only", async () => {
+	it("runs Search Console tools with the user's Google token only", async () => {
 		vi.mocked(fetch).mockResolvedValueOnce(
 			makeFetchResponse({
 				siteEntry: [
@@ -1019,10 +975,10 @@ describe('api/mcp for subscribers', () => {
 		expect(
 			(init?.headers as Record<string, string> | undefined)
 				?.Authorization,
-		).toBe('Bearer ya29.subscriber')
+		).toBe('Bearer ya29.user')
 	})
 
-	it('asks the subscriber to connect accounts that are missing', async () => {
+	it('asks the user to connect accounts that are missing', async () => {
 		vi.mocked(getSubscriberOauthToken).mockResolvedValue(null)
 		vi.mocked(getVercelTokenForUser).mockResolvedValue(null)
 
@@ -1045,7 +1001,7 @@ describe('api/mcp for subscribers', () => {
 		expect(fetch).not.toHaveBeenCalled()
 	})
 
-	it("runs Colab tools with the subscriber's Google token and no owner quota project", async () => {
+	it("runs Colab tools with the user's Google token and no env quota project", async () => {
 		vi.mocked(fetch).mockResolvedValueOnce(
 			makeFetchResponse({
 				jsonrpc: '2.0',
@@ -1067,11 +1023,11 @@ describe('api/mcp for subscribers', () => {
 		const [url, init] = vi.mocked(fetch).mock.calls[0]
 		expect(String(url)).toBe('https://colaboratory.googleapis.com/mcp')
 		const headers = init?.headers as Record<string, string>
-		expect(headers.Authorization).toBe('Bearer ya29.subscriber')
+		expect(headers.Authorization).toBe('Bearer ya29.user')
 		expect(headers['x-goog-user-project']).toBeUndefined()
 	})
 
-	it("runs Vercel tools with the subscriber's saved token and team, never the owner's", async () => {
+	it("runs Vercel tools with the user's saved token and team, never env credentials", async () => {
 		vi.mocked(fetch).mockResolvedValueOnce(
 			makeFetchResponse({ projects: [{ id: 'prj_1', name: 'mine' }] }),
 		)
@@ -1080,14 +1036,16 @@ describe('api/mcp for subscribers', () => {
 		expect(toolText(res.body).text).toContain('prj_1')
 		expect(getVercelTokenForUser).toHaveBeenCalledWith(USER)
 		const [url, init] = vi.mocked(fetch).mock.calls[0]
-		expect(new URL(String(url)).searchParams.get('teamId')).toBe('team_sub')
+		expect(new URL(String(url)).searchParams.get('teamId')).toBe(
+			'team_user',
+		)
 		expect(
 			(init?.headers as Record<string, string> | undefined)
 				?.Authorization,
-		).toBe('Bearer sub_vercel_token')
+		).toBe('Bearer user_vercel_token')
 
 		vi.mocked(getVercelTokenForUser).mockResolvedValue({
-			token: 'sub_vercel_token',
+			token: 'user_vercel_token',
 			teamId: null,
 		})
 		vi.mocked(fetch).mockResolvedValueOnce(
@@ -1113,7 +1071,7 @@ describe('api/mcp for subscribers', () => {
 		})
 	})
 
-	it('unarchives a repository with the subscriber token', async () => {
+	it("unarchives a repository with the user's GitHub token", async () => {
 		vi.mocked(fetch)
 			.mockResolvedValueOnce(
 				makeFetchResponse({
@@ -1153,7 +1111,7 @@ describe('api/mcp for subscribers', () => {
 		expect(result).toEqual({ isError: true, text: 'Clerk is down' })
 	})
 
-	it('serves batches for subscribers', async () => {
+	it('serves batches', async () => {
 		const res = await call([
 			{ jsonrpc: '2.0', id: 1, method: 'ping' },
 			{ jsonrpc: '2.0', id: 2, method: 'tools/list' },

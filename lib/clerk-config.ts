@@ -1,8 +1,8 @@
 /**
  * Clerk is optional: until NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and
  * CLERK_SECRET_KEY are set, the site builds and serves its pages without
- * sign-in or billing, and the MCP server keeps working for the owner through
- * the MCP_AUTH_TOKEN passphrase.
+ * sign-in or billing, and the approval page answers 503, so no AI app can
+ * connect until Clerk is set up.
  *
  * Subscriber access is locked per service: each service's tools need the
  * Clerk Billing feature named in lib/services.ts (the feature key is the

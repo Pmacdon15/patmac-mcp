@@ -37,21 +37,17 @@ interface RefreshTokenPayload extends SignedTokenPayload {
 const INACTIVE_SUBSCRIPTION = 'Your Patmac MCP subscription is not active.'
 
 /**
- * Subscriber grants carry the Clerk user id (`sub`) and `role: 'subscriber'`
- * into every token issued from them. Owner grants carry neither. Returns null
- * for a grant that claims to be a subscriber's but names no user.
+ * Every grant belongs to a Clerk user: the user id (`sub`) and
+ * `role: 'subscriber'` are carried into every token issued from it. Returns
+ * null for a grant that names no user, which is refused.
  */
-function subscriberClaims(payload: {
+function userClaims(payload: {
 	sub?: unknown
-	role?: unknown
-}): { sub?: string; role?: 'subscriber' } | null {
-	const hasSub = typeof payload.sub === 'string' && payload.sub.length > 0
-	if (payload.role === 'subscriber' || payload.sub !== undefined) {
-		return hasSub
-			? { sub: payload.sub as string, role: 'subscriber' }
-			: null
+}): { sub: string; role: 'subscriber' } | null {
+	if (typeof payload.sub === 'string' && payload.sub.length > 0) {
+		return { sub: payload.sub, role: 'subscriber' }
 	}
-	return {}
+	return null
 }
 
 async function handler(req: VercelRequest, res: VercelResponse) {
@@ -69,11 +65,13 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 		return res.status(405).json({ error: 'method_not_allowed' })
 	}
 
+	// MCP_AUTH_TOKEN is only the secret that signs codes and tokens.
 	const secret = process.env.MCP_AUTH_TOKEN
 	if (!secret) {
 		return res.status(500).json({
 			error: 'server_error',
-			error_description: 'MCP_AUTH_TOKEN is not configured.',
+			error_description:
+				'The token signing secret (MCP_AUTH_TOKEN) is not configured.',
 		})
 	}
 
@@ -142,7 +140,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			})
 		}
 
-		const claims = subscriberClaims(payload)
+		const claims = userClaims(payload)
 		if (!claims) {
 			return res.status(400).json({
 				error: 'invalid_grant',
@@ -202,18 +200,15 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			})
 		}
 
-		const claims = subscriberClaims(payload)
+		const claims = userClaims(payload)
 		if (!claims) {
 			return res.status(400).json({
 				error: 'invalid_grant',
 				error_description: 'Invalid or expired refresh_token.',
 			})
 		}
-		// A subscriber keeps access only while the plan unlocks a service.
-		if (
-			claims.sub &&
-			!hasAnyFeature(await getSubscriberFeatures(claims.sub))
-		) {
+		// A user keeps access only while their plan unlocks a service.
+		if (!hasAnyFeature(await getSubscriberFeatures(claims.sub))) {
 			return res.status(400).json({
 				error: 'invalid_grant',
 				error_description: INACTIVE_SUBSCRIPTION,

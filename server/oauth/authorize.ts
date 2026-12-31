@@ -1,6 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import {
-	constantTimeEqual,
 	escapeHtml,
 	getBaseUrl,
 	parseFlexibleBody,
@@ -58,9 +57,9 @@ function redirectHost(uri: string): string {
 }
 
 /**
- * The approval page takes the passphrase, so it must never load inside another
- * site's frame (a password manager could autofill it there), and its URL holds
- * OAuth state that should not leak in a Referer header.
+ * The approval page grants access with one click, so it must never load
+ * inside another site's frame (clickjacking), and its URL holds OAuth state
+ * that should not leak in a Referer header.
  */
 function setApprovalPageHeaders(res: VercelResponse): void {
 	res.setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -87,13 +86,12 @@ function pkceError(params: AuthFormParams): string | null {
 }
 
 /**
- * The Clerk side of the approval page. `approval` is undefined when Clerk is
- * not configured (the page is then exactly the owner's passphrase page), null
- * when Clerk is configured but nobody is signed in.
+ * Who is on the approval page. `approval` is null when nobody is signed in to
+ * Clerk. (When Clerk is not configured at all, no approval page is shown.)
  */
 interface ClerkPageContext {
 	approval: ClerkApproval | null
-	/** Signed approval_token, present only for a signed-in paying subscriber. */
+	/** Signed approval_token, present only for a signed-in user with a plan. */
 	approvalToken?: string
 	signInUrl: string
 }
@@ -122,14 +120,14 @@ function unlockedServices(approval: ClerkApproval): string {
 		.join(', ')
 }
 
-function renderSubscriberSection(
+function renderAccountSection(
 	params: AuthFormParams,
 	clerk: ClerkPageContext,
 ): string {
 	const { approval } = clerk
 	if (!approval) {
 		return `<section class="subscriber">
-      <p>Subscribers sign in with their Patmac MCP account to connect.</p>
+      <p>Sign in with your Patmac MCP account to connect.</p>
       <a class="button" href="${escapeHtml(clerk.signInUrl)}">Sign in or create an account</a>
     </section>`
 	}
@@ -150,11 +148,15 @@ function renderSubscriberSection(
     </section>`
 }
 
+/** Shown instead of any form when Clerk sign-in isn't configured. */
+const SIGN_IN_UNAVAILABLE = `<section class="subscriber">
+      <p>Sign-in isn't set up on this server yet, so no one can approve a connection. Try again later.</p>
+    </section>`
+
 function renderApprovalHtml(
 	params: AuthFormParams,
-	errorMessage?: string,
-	clerk?: ClerkPageContext,
-	ownerError = false,
+	errorMessage: string | undefined,
+	clerk: ClerkPageContext | undefined,
 ): string {
 	const displayClient = escapeHtml(
 		params.client_name || params.client_id || 'MCP Client',
@@ -247,22 +249,6 @@ function renderApprovalHtml(
       margin-bottom: 1rem;
       font-size: 0.88rem;
     }
-    label {
-      display: block;
-      font-size: 0.88rem;
-      font-weight: 500;
-      margin-bottom: 0.4rem;
-    }
-    input[type="password"] {
-      width: 100%;
-      padding: 0.6rem 0.75rem;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      background: transparent;
-      color: var(--text);
-      font-size: 0.95rem;
-      margin-bottom: 1rem;
-    }
     button {
       width: 100%;
       padding: 0.65rem 1rem;
@@ -290,37 +276,19 @@ function renderApprovalHtml(
     .subscriber { margin-bottom: 1rem; }
     .note { margin: 0.75rem 0 0; font-size: 0.82rem; }
     .note a { color: var(--accent); }
-    details.owner {
-      border-top: 1px solid var(--border);
-      padding-top: 0.75rem;
-    }
-    details.owner summary {
-      cursor: pointer;
-      font-size: 0.88rem;
-      color: var(--muted);
-      margin-bottom: 0.75rem;
-    }
   </style>
 </head>
 <body>
   <main class="card">
     <h1>Authorize MCP Access</h1>
-    <p><strong>${displayClient}</strong> is requesting access to your Patmac MCP server.</p>
+    <p><strong>${displayClient}</strong> is requesting access to your Patmac MCP account.</p>
     <div class="meta">
       <div><span class="label-key">Client ID:</span> ${escapeHtml(params.client_id || 'unknown')}</div>
       <div><span class="label-key">Sends you back to:</span> ${escapeHtml(redirectHost(params.redirect_uri) || 'unknown')}</div>
       <div><span class="label-key">Scopes:</span> ${displayScopes}</div>
     </div>
     ${errorBlock}
-    ${clerk ? renderSubscriberSection(params, clerk) : ''}
-    ${clerk ? `<details class="owner"${ownerError ? ' open' : ''}><summary>Owner sign-in</summary>` : ''}
-    <form method="POST" action="/api/oauth/authorize">
-      ${hiddenOAuthFields(params)}
-      <label for="passphrase">Approval Passphrase (<code>MCP_AUTH_TOKEN</code>)</label>
-      <input id="passphrase" name="passphrase" type="password" autocomplete="current-password" required${clerk ? '' : ' autofocus'} />
-      <button type="submit">Approve &amp; Connect</button>
-    </form>
-    ${clerk ? '</details>' : ''}
+    ${clerk ? renderAccountSection(params, clerk) : SIGN_IN_UNAVAILABLE}
   </main>
 </body>
 </html>`
@@ -375,7 +343,6 @@ function sendApprovalPage(
 	approval: ClerkApproval | null | undefined,
 	secret: string,
 	errorMessage?: string,
-	ownerError = false,
 ) {
 	setApprovalPageHeaders(res)
 	return res
@@ -385,25 +352,21 @@ function sendApprovalPage(
 				params,
 				errorMessage,
 				clerkPageContext(req, params, approval, secret),
-				ownerError,
 			),
 		)
 }
 
 /**
- * Checks a subscriber's approval POST against the live Clerk session: the
- * form is never trusted on its own. Returns an error message, or null when
- * the approval is good.
+ * Checks an approval POST against the live Clerk session: the form is never
+ * trusted on its own. Returns an error message, or null when the approval is
+ * good.
  */
-function subscriberApprovalError(
+function approvalError(
 	approvalToken: string,
 	params: AuthFormParams,
-	approval: ClerkApproval | null | undefined,
+	approval: ClerkApproval | null,
 	secret: string,
 ): string | null {
-	if (approval === undefined) {
-		return 'Subscriber sign-in is not available on this server.'
-	}
 	if (approval === null) {
 		return 'You are signed out. Sign in again to approve this connection.'
 	}
@@ -433,7 +396,7 @@ function redirectWithCode(
 	res: VercelResponse,
 	params: AuthFormParams,
 	secret: string,
-	subscriberId?: string,
+	userId: string,
 ) {
 	const code = signToken(
 		{
@@ -443,7 +406,8 @@ function redirectWithCode(
 			code_challenge: params.code_challenge,
 			code_challenge_method: params.code_challenge_method,
 			scope: params.scope,
-			...(subscriberId ? { sub: subscriberId, role: 'subscriber' } : {}),
+			sub: userId,
+			role: 'subscriber',
 			exp: Math.floor(Date.now() / 1000) + AUTH_CODE_TTL_SECONDS,
 		},
 		secret,
@@ -469,7 +433,8 @@ function paramsProblem(params: AuthFormParams): string | null {
 
 /**
  * `approval` comes from the Clerk session in the Next.js route: undefined when
- * Clerk is not configured, null when nobody is signed in.
+ * Clerk is not configured (no one can approve: 503), null when nobody is
+ * signed in.
  */
 async function handler(
 	req: VercelRequest,
@@ -482,11 +447,13 @@ async function handler(
 		return res.status(204).end()
 	}
 
+	// MCP_AUTH_TOKEN is only the secret that signs approvals, codes and tokens.
 	const secret = process.env.MCP_AUTH_TOKEN
 	if (!secret) {
 		return res.status(500).json({
 			error: 'server_error',
-			error_description: 'MCP_AUTH_TOKEN is not configured.',
+			error_description:
+				'The token signing secret (MCP_AUTH_TOKEN) is not configured.',
 		})
 	}
 
@@ -510,6 +477,9 @@ async function handler(
 			})
 		}
 
+		if (approval === undefined) {
+			return sendApprovalPage(req, res, 503, params, approval, secret)
+		}
 		return sendApprovalPage(req, res, 200, params, approval, secret)
 	}
 
@@ -542,42 +512,28 @@ async function handler(
 			})
 		}
 
-		if (body.approval_token !== undefined) {
-			const failure = subscriberApprovalError(
-				body.approval_token,
-				params,
-				approval,
-				secret,
-			)
-			if (failure || !approval) {
-				return sendApprovalPage(
-					req,
-					res,
-					403,
-					params,
-					approval,
-					secret,
-					failure ?? undefined,
-				)
-			}
-			return redirectWithCode(res, params, secret, approval.userId)
+		if (approval === undefined) {
+			return sendApprovalPage(req, res, 503, params, approval, secret)
 		}
 
-		const passphrase = body.passphrase ?? ''
-		if (!passphrase || !constantTimeEqual(passphrase, secret)) {
+		const failure = approvalError(
+			body.approval_token ?? '',
+			params,
+			approval,
+			secret,
+		)
+		if (failure || !approval) {
 			return sendApprovalPage(
 				req,
 				res,
-				401,
+				403,
 				params,
 				approval,
 				secret,
-				'Invalid passphrase. Please enter your MCP_AUTH_TOKEN.',
-				true,
+				failure ?? undefined,
 			)
 		}
-
-		return redirectWithCode(res, params, secret)
+		return redirectWithCode(res, params, secret, approval.userId)
 	}
 
 	res.setHeader('Allow', 'GET, POST, OPTIONS')

@@ -156,7 +156,7 @@ describe('api/oauth/*', () => {
 	})
 
 	describe('authorize', () => {
-		it('renders HTML approval form on GET and rejects invalid redirect_uri', async () => {
+		it('renders the approval page on GET and rejects invalid redirect_uri', async () => {
 			const bad = createMockRes()
 			await authorizeHandler(
 				createMockReq({
@@ -182,11 +182,16 @@ describe('api/oauth/*', () => {
 					},
 				}),
 				ok.res,
+				null,
 			)
 			expect(ok.state.statusCode).toBe(200)
 			expect(ok.state.headers['content-type']).toContain('text/html')
 			expect(String(ok.state.body)).toContain('Gemini &lt;Test&gt;')
-			expect(String(ok.state.body)).toContain('name="passphrase"')
+			expect(String(ok.state.body)).toContain(
+				'Sign in or create an account',
+			)
+			expect(String(ok.state.body)).not.toContain('passphrase')
+			expect(String(ok.state.body)).not.toContain('MCP_AUTH_TOKEN')
 			expect(String(ok.state.body)).toContain('gemini.google.com')
 			expect(ok.state.headers['x-frame-options']).toBe('DENY')
 			expect(ok.state.headers['content-security-policy']).toBe(
@@ -235,76 +240,119 @@ describe('api/oauth/*', () => {
 					},
 					body: new URLSearchParams({
 						...query,
-						passphrase: AUTH_SECRET,
+						approval_token: 'anything',
 					}).toString(),
 				}),
 				post.res,
+				null,
 			)
 			expect(post.state.statusCode).toBe(400)
 			expect(post.state.headers.location).toBeUndefined()
 		})
 
-		it('rejects wrong passphrase with 401 and redirects 302 with signed code on success', async () => {
-			const wrong = createMockRes()
-			await authorizeHandler(
-				createMockReq({
-					method: 'POST',
-					headers: {
-						'content-type': 'application/x-www-form-urlencoded',
-					},
-					body: new URLSearchParams({
-						client_id: 'mcp-123',
-						redirect_uri: 'https://gemini.google.com/callback',
-						state: 'st-1',
-						code_challenge: 'chal',
-						code_challenge_method: 'S256',
-						passphrase: 'wrong',
-					}).toString(),
-				}),
-				wrong.res,
-			)
-			expect(wrong.state.statusCode).toBe(401)
-			expect(String(wrong.state.body)).toContain('Invalid passphrase')
-			expect(wrong.state.headers['x-frame-options']).toBe('DENY')
-
-			const ok = createMockRes()
-			await authorizeHandler(
-				createMockReq({
-					method: 'POST',
-					headers: {
-						'content-type': 'application/x-www-form-urlencoded',
-					},
-					body: new URLSearchParams({
-						client_id: 'mcp-123',
-						redirect_uri: 'https://gemini.google.com/callback',
-						state: 'st-1',
-						code_challenge: 'chal',
-						code_challenge_method: 'S256',
-						scope: 'github:commit offline_access',
-						passphrase: AUTH_SECRET,
-					}).toString(),
-				}),
-				ok.res,
-			)
-			expect(ok.state.statusCode).toBe(302)
-			const loc = new URL(String(ok.state.headers.location))
-			expect(loc.origin + loc.pathname).toBe(
-				'https://gemini.google.com/callback',
-			)
-			expect(loc.searchParams.get('state')).toBe('st-1')
-			expect(loc.searchParams.get('code')).toBeTruthy()
-		})
-
-		it('fails closed with 500 when MCP_AUTH_TOKEN is missing', async () => {
+		it('fails closed with 500 when the signing secret (MCP_AUTH_TOKEN) is missing', async () => {
 			delete process.env.MCP_AUTH_TOKEN
 			const res = createMockRes()
 			await authorizeHandler(createMockReq({ method: 'GET' }), res.res)
 			expect(res.state.statusCode).toBe(500)
+			expect(JSON.stringify(res.state.body)).toContain('signing secret')
+		})
+
+		it('answers OPTIONS and refuses other methods', async () => {
+			const pre = createMockRes()
+			await authorizeHandler(
+				createMockReq({ method: 'OPTIONS' }),
+				pre.res,
+			)
+			expect(pre.state.statusCode).toBe(204)
+
+			const put = createMockRes()
+			await authorizeHandler(createMockReq({ method: 'PUT' }), put.res)
+			expect(put.state.statusCode).toBe(405)
+			expect(put.state.headers.allow).toBe('GET, POST, OPTIONS')
+
+			const badBody = createMockRes()
+			await authorizeHandler(
+				createMockReq({
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: '{bad',
+				}),
+				badBody.res,
+			)
+			expect(badBody.state.statusCode).toBe(400)
 		})
 	})
 
 	describe('token', () => {
+		it('handles OPTIONS, wrong methods, a missing signing secret and bad bodies', async () => {
+			const pre = createMockRes()
+			await tokenHandler(createMockReq({ method: 'OPTIONS' }), pre.res)
+			expect(pre.state.statusCode).toBe(204)
+
+			const get = createMockRes()
+			await tokenHandler(createMockReq({ method: 'GET' }), get.res)
+			expect(get.state.statusCode).toBe(405)
+
+			const badBody = createMockRes()
+			await tokenHandler(
+				createMockReq({
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: '{bad',
+				}),
+				badBody.res,
+			)
+			expect(badBody.state.statusCode).toBe(400)
+
+			for (const body of [
+				{ grant_type: 'authorization_code' },
+				{ grant_type: 'refresh_token' },
+			]) {
+				const missing = createMockRes()
+				await tokenHandler(
+					createMockReq({ method: 'POST', body }),
+					missing.res,
+				)
+				expect(missing.state.statusCode).toBe(400)
+				expect(missing.state.body).toMatchObject({
+					error: 'invalid_request',
+				})
+			}
+
+			const badRefresh = createMockRes()
+			await tokenHandler(
+				createMockReq({
+					method: 'POST',
+					body: {
+						grant_type: 'refresh_token',
+						refresh_token: 'not.a-token',
+					},
+				}),
+				badRefresh.res,
+			)
+			expect(badRefresh.state.statusCode).toBe(400)
+			expect(badRefresh.state.body).toMatchObject({
+				error: 'invalid_grant',
+			})
+
+			delete process.env.MCP_AUTH_TOKEN
+			const noSecret = createMockRes()
+			await tokenHandler(
+				createMockReq({
+					method: 'POST',
+					body: { grant_type: 'refresh_token' },
+				}),
+				noSecret.res,
+			)
+			expect(noSecret.state.statusCode).toBe(500)
+			expect(JSON.stringify(noSecret.state.body)).toContain(
+				'signing secret',
+			)
+		})
+
 		it('exchanges authorization_code with valid PKCE S256 and supports reusable refresh_token', async () => {
+			vi.mocked(getSubscriberFeatures).mockResolvedValue(ALL_FEATURES)
 			const verifier = 'verifier-1234567890-abcdef'
 			const challenge = base64UrlEncode(
 				createHash('sha256').update(verifier, 'ascii').digest(),
@@ -317,6 +365,8 @@ describe('api/oauth/*', () => {
 					code_challenge: challenge,
 					code_challenge_method: 'S256',
 					scope: 'github:commit offline_access',
+					sub: 'user_paid',
+					role: 'subscriber',
 					exp: Math.floor(Date.now() / 1000) + 600,
 				},
 				AUTH_SECRET,
@@ -378,6 +428,7 @@ describe('api/oauth/*', () => {
 					code_challenge: challenge,
 					code_challenge_method: 'S256',
 					scope: 'github:commit',
+					sub: 'user_paid',
 					exp: Math.floor(Date.now() / 1000) + 600,
 				},
 				AUTH_SECRET,
@@ -418,6 +469,7 @@ describe('api/oauth/*', () => {
 					client_id: 'mcp-123',
 					redirect_uri: 'https://gemini.google.com/callback',
 					scope: 'github:commit',
+					sub: 'user_paid',
 					exp: Math.floor(Date.now() / 1000) + 600,
 				},
 				AUTH_SECRET,
@@ -464,7 +516,7 @@ describe('api/oauth/*', () => {
 		})
 	})
 
-	describe('subscribers (Clerk)', () => {
+	describe('Clerk users', () => {
 		const REDIRECT = 'https://claude.ai/api/mcp/auth_callback'
 		const VERIFIER = 'subscriber-verifier-1234567890'
 		const CHALLENGE = base64UrlEncode(
@@ -548,15 +600,25 @@ describe('api/oauth/*', () => {
 			)
 		}
 
-		it('keeps the owner-only page when Clerk is not configured', async () => {
+		it("says sign-in isn't set up, with no form, when Clerk is not configured", async () => {
 			const page = await getPage(undefined)
 			const html = String(page.body)
-			expect(page.statusCode).toBe(200)
-			expect(html).toContain('name="passphrase"')
-			expect(html).toContain('autofocus')
-			expect(html).not.toContain('Owner sign-in')
+			expect(page.statusCode).toBe(503)
+			expect(page.headers['x-frame-options']).toBe('DENY')
+			expect(page.headers['cache-control']).toBe('no-store')
+			expect(html).toContain("Sign-in isn't set up on this server yet")
+			expect(html).not.toContain('<form')
+			expect(html).not.toContain('passphrase')
 			expect(html).not.toContain('Sign in or create an account')
 			expect(html).not.toContain('approval_token')
+
+			const post = await postForm(
+				{ ...oauthParams, approval_token: approvalToken() },
+				undefined,
+			)
+			expect(post.statusCode).toBe(503)
+			expect(post.headers.location).toBeUndefined()
+			expect(String(post.body)).not.toContain('<form')
 		})
 
 		it('offers sign-in back to the full authorize URL when signed out', async () => {
@@ -574,8 +636,8 @@ describe('api/oauth/*', () => {
 					`/sign-in?redirect_url=${encodeURIComponent(back.toString())}`,
 				),
 			)
-			expect(html).toContain('<summary>Owner sign-in</summary>')
-			expect(html).toContain('name="passphrase"')
+			expect(html).not.toContain('passphrase')
+			expect(html).not.toContain('<form')
 			expect(html).not.toContain('approval_token')
 		})
 
@@ -585,7 +647,7 @@ describe('api/oauth/*', () => {
 			expect(html).toContain('free@example.com')
 			expect(html).toContain('href="/pricing"')
 			expect(html).not.toContain('approval_token')
-			expect(html).toContain('Owner sign-in')
+			expect(html).not.toContain('<form')
 		})
 
 		it('shows "Approve as" with a signed approval_token for a paying subscriber', async () => {
@@ -656,13 +718,13 @@ describe('api/oauth/*', () => {
 		it('refuses approvals that do not match the live session', async () => {
 			const cases: Array<{
 				form: Record<string, string>
-				approval: ClerkApproval | null | undefined
+				approval: ClerkApproval | null
 				message: string
 			}> = [
 				{
-					form: { ...oauthParams, approval_token: approvalToken() },
-					approval: undefined,
-					message: 'not available',
+					form: { ...oauthParams },
+					approval: paying,
+					message: 'expired',
 				},
 				{
 					form: { ...oauthParams, approval_token: approvalToken() },
@@ -748,36 +810,21 @@ describe('api/oauth/*', () => {
 			}
 		})
 
-		it('keeps the owner passphrase working on the Clerk page', async () => {
-			const wrong = await postForm(
-				{ ...oauthParams, passphrase: 'nope' },
-				null,
-			)
-			expect(wrong.statusCode).toBe(401)
-			expect(String(wrong.body)).toContain('<details class="owner" open>')
-			expect(String(wrong.body)).toContain('Invalid passphrase')
-
-			const ok = await postForm(
-				{ ...oauthParams, passphrase: AUTH_SECRET },
-				unpaid,
-			)
-			expect(ok.statusCode).toBe(302)
-			const code = verifyToken<{
-				typ: string
-				exp: number
-				sub?: string
-				role?: string
-			}>(
-				String(
-					new URL(String(ok.headers.location)).searchParams.get(
-						'code',
-					),
-				),
-				AUTH_SECRET,
-				'code',
-			)
-			expect(code?.sub).toBeUndefined()
-			expect(code?.role).toBeUndefined()
+		it('ignores a passphrase, even the signing secret itself', async () => {
+			for (const [approval, message] of [
+				[null, 'signed out'],
+				[unpaid, 'active Patmac MCP subscription'],
+				[paying, 'expired'],
+			] as const) {
+				const res = await postForm(
+					{ ...oauthParams, passphrase: AUTH_SECRET },
+					approval,
+				)
+				expect(res.statusCode).toBe(403)
+				expect(res.headers.location).toBeUndefined()
+				expect(String(res.body)).toContain(message)
+				expect(String(res.body)).not.toContain('passphrase')
+			}
 		})
 
 		function subscriberCode(claims: Record<string, unknown>) {
@@ -871,23 +918,18 @@ describe('api/oauth/*', () => {
 			})
 		})
 
-		it('does not check Clerk when refreshing an owner token', async () => {
-			const res = await exchange(subscriberCode({}))
-			const body = res.body as {
-				access_token: string
-				refresh_token: string
-			}
-			const access = verifyToken(body.access_token, AUTH_SECRET, 'access')
-			expect(access?.sub).toBeUndefined()
-			expect(access?.role).toBeUndefined()
-			expect((await refresh(body.refresh_token)).statusCode).toBe(200)
-			expect(getSubscriberFeatures).not.toHaveBeenCalled()
-		})
-
-		it('refuses subscriber grants that name no user', async () => {
+		it('refuses grants that name no Clerk user', async () => {
 			const noSub = await exchange(subscriberCode({ role: 'subscriber' }))
 			expect(noSub.statusCode).toBe(400)
 			expect(noSub.body).toMatchObject({ error: 'invalid_grant' })
+
+			// An old owner-style code carries neither sub nor role.
+			const ownerStyle = await exchange(subscriberCode({}))
+			expect(ownerStyle.statusCode).toBe(400)
+			expect(ownerStyle.body).toMatchObject({ error: 'invalid_grant' })
+
+			const numericSub = await exchange(subscriberCode({ sub: 42 }))
+			expect(numericSub.statusCode).toBe(400)
 
 			const emptySub = await exchange(subscriberCode({ sub: '' }))
 			expect(emptySub.statusCode).toBe(400)
@@ -905,6 +947,19 @@ describe('api/oauth/*', () => {
 			const refused = await refresh(badRefresh)
 			expect(refused.statusCode).toBe(400)
 			expect(refused.body).toMatchObject({ error: 'invalid_grant' })
+
+			const ownerRefresh = signToken(
+				{
+					typ: 'refresh',
+					client_id: 'mcp-sub',
+					scope: 'github:commit',
+					exp: Math.floor(Date.now() / 1000) + 600,
+				},
+				AUTH_SECRET,
+			)
+			const ownerRefused = await refresh(ownerRefresh)
+			expect(ownerRefused.statusCode).toBe(400)
+			expect(ownerRefused.body).toMatchObject({ error: 'invalid_grant' })
 			expect(getSubscriberFeatures).not.toHaveBeenCalled()
 		})
 	})

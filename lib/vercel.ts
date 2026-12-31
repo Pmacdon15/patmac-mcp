@@ -13,40 +13,27 @@ interface VercelRequestOptions {
 	body?: unknown
 	teamId?: string
 	redactValues?: string[]
-	credentials?: VercelCredentials
+	credentials: VercelCredentials
 }
 
 /**
- * A subscriber's own Vercel token and saved team. The owner's calls pass
- * none and use VERCEL_TOKEN / VERCEL_TEAM_ID from the environment.
+ * The user's own Vercel token and the team saved with it (from the
+ * Connections page). Every call needs one: there is no server-wide token.
  */
 export interface VercelCredentials {
 	token: string
 	teamId: string | null
 }
 
-function getVercelToken(): string {
-	const token = process.env.VERCEL_TOKEN?.trim()
-	if (!token) {
-		throw new Error(
-			'VERCEL_TOKEN is not set. Add a Vercel Personal Access Token (scoped to pmacdon15) in Vercel Project Environment Variables and redeploy.',
-		)
-	}
-	return token
-}
-
 function resolveTeamId(
-	inputTeamId?: unknown,
-	credentials?: VercelCredentials,
+	inputTeamId: unknown,
+	credentials: VercelCredentials,
 ): string | undefined {
 	if (typeof inputTeamId === 'string' && inputTeamId.trim().length > 0) {
 		return inputTeamId.trim()
 	}
-	// A subscriber's calls default to the team saved with their token and
-	// never fall back to the owner's VERCEL_TEAM_ID.
-	if (credentials) return credentials.teamId?.trim() || undefined
-	const envTeamId = process.env.VERCEL_TEAM_ID?.trim()
-	return envTeamId && envTeamId.length > 0 ? envTeamId : undefined
+	// Default to the team saved with the user's token.
+	return credentials.teamId?.trim() || undefined
 }
 
 function requireString(value: unknown, field: string): string {
@@ -108,7 +95,12 @@ function summarizeProject(raw: Record<string, unknown>) {
 }
 
 async function sendVercelRequest<T>(options: VercelRequestOptions): Promise<T> {
-	const token = options.credentials?.token ?? getVercelToken()
+	const token = options.credentials.token?.trim()
+	if (!token) {
+		throw new Error(
+			'No Vercel token. Save one on the Connections page, then try again.',
+		)
+	}
 	const teamId = resolveTeamId(options.teamId, options.credentials)
 	const url = new URL(`${VERCEL_API_URL}${options.path}`)
 
@@ -178,7 +170,7 @@ const ENV_TARGET_SCHEMA = {
 const TEAM_ID_SCHEMA = {
 	type: 'string',
 	description:
-		'Optional Vercel team ID (defaults to VERCEL_TEAM_ID env var).',
+		'Optional Vercel team ID (defaults to the team saved with your Vercel token).',
 }
 
 export const VERCEL_TOOLS = [
@@ -574,11 +566,12 @@ export const VERCEL_TOOL_NAMES = new Set<string>(
 export async function handleVercelTool(
 	toolName: string,
 	args: Record<string, unknown>,
-	credentials?: VercelCredentials,
+	credentials: VercelCredentials,
 ): Promise<unknown> {
 	const teamId = optionalString(args.teamId)
-	const vercelRequest = <T>(options: VercelRequestOptions): Promise<T> =>
-		sendVercelRequest<T>({ ...options, credentials })
+	const vercelRequest = <T>(
+		options: Omit<VercelRequestOptions, 'credentials'>,
+	): Promise<T> => sendVercelRequest<T>({ ...options, credentials })
 
 	switch (toolName) {
 		// Projects

@@ -39,7 +39,7 @@ export const GITHUB_REPO_TOOLS = [
 	{
 		name: 'archive_repository',
 		description:
-			'Archives a GitHub repository, making it read-only. Only call this when the user has explicitly asked to archive this exact repository. Reversible with unarchive_repository. Needs GITHUB_TOKEN with "Administration: Read and write" on the repository.',
+			'Archives a GitHub repository, making it read-only. Only call this when the user has explicitly asked to archive this exact repository. Reversible with unarchive_repository. Needs your connected GitHub account to have "Administration: Read and write" on the repository.',
 		annotations: {
 			title: 'Archive GitHub repository',
 			readOnlyHint: false,
@@ -52,7 +52,7 @@ export const GITHUB_REPO_TOOLS = [
 	{
 		name: 'unarchive_repository',
 		description:
-			'Unarchives a GitHub repository so it can be written to again. Only call this when the user has explicitly asked to unarchive this exact repository. Needs GITHUB_TOKEN with "Administration: Read and write" on the repository.',
+			'Unarchives a GitHub repository so it can be written to again. Only call this when the user has explicitly asked to unarchive this exact repository. Needs your connected GitHub account to have "Administration: Read and write" on the repository.',
 		annotations: {
 			title: 'Unarchive GitHub repository',
 			readOnlyHint: false,
@@ -68,22 +68,14 @@ export const GITHUB_REPO_TOOL_NAMES: ReadonlySet<string> = new Set(
 	GITHUB_REPO_TOOLS.map((t) => t.name),
 )
 
-/**
- * Whose GitHub token a call uses, for error hints: the server's GITHUB_TOKEN
- * for the owner, or the GitHub account a subscriber connected.
- */
-export interface GithubTokenContext {
-	tokenLabel?: string
-}
-
-const OWNER_TOKEN_LABEL = 'GITHUB_TOKEN'
+/** Named in error hints: every call runs on the user's own GitHub token. */
+const TOKEN_LABEL = 'Your connected GitHub account'
 
 async function githubRest<T>(
 	method: 'GET' | 'PATCH',
 	path: string,
 	token: string,
 	body?: unknown,
-	tokenLabel = OWNER_TOKEN_LABEL,
 ): Promise<T> {
 	const response = await fetch(`${GITHUB_API_URL}${path}`, {
 		method,
@@ -103,9 +95,9 @@ async function githubRest<T>(
 		const errorText = await response.text()
 		let hint = ''
 		if (response.status === 403) {
-			hint = ` ${tokenLabel} needs "Administration: Read and write" on this repository to archive or unarchive it.`
+			hint = ` ${TOKEN_LABEL} needs "Administration: Read and write" on this repository to archive or unarchive it.`
 		} else if (response.status === 404) {
-			hint = ` The repository was not found, or ${tokenLabel} cannot see it.`
+			hint = ` The repository was not found, or your connected GitHub account cannot see it.`
 		}
 		throw new Error(
 			`GitHub REST HTTP ${response.status}: ${errorText || response.statusText}.${hint}`,
@@ -119,7 +111,6 @@ export async function handleGithubRepoTool(
 	toolName: string,
 	args: Record<string, unknown>,
 	token: string,
-	context: GithubTokenContext = {},
 ): Promise<{
 	repository: string
 	url: string
@@ -128,6 +119,11 @@ export async function handleGithubRepoTool(
 }> {
 	if (!GITHUB_REPO_TOOL_NAMES.has(toolName)) {
 		throw new Error(`Unknown GitHub repository tool: ${toolName}`)
+	}
+	if (!token?.trim()) {
+		throw new Error(
+			'No GitHub account connected. Connect GitHub on the Connections page, then try again.',
+		)
 	}
 
 	const owner = requireString(args.owner, 'owner')
@@ -143,14 +139,7 @@ export async function handleGithubRepoTool(
 	const wantArchived = toolName === 'archive_repository'
 	const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`
 
-	const label = context.tokenLabel ?? OWNER_TOKEN_LABEL
-	const current = await githubRest<RepoState>(
-		'GET',
-		path,
-		token,
-		undefined,
-		label,
-	)
+	const current = await githubRest<RepoState>('GET', path, token)
 	if (current.archived === wantArchived) {
 		return {
 			repository: current.full_name,
@@ -160,13 +149,9 @@ export async function handleGithubRepoTool(
 		}
 	}
 
-	const updated = await githubRest<RepoState>(
-		'PATCH',
-		path,
-		token,
-		{ archived: wantArchived },
-		label,
-	)
+	const updated = await githubRest<RepoState>('PATCH', path, token, {
+		archived: wantArchived,
+	})
 	return {
 		repository: updated.full_name,
 		url: updated.html_url,

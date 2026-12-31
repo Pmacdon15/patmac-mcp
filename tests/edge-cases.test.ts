@@ -1,9 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseFlexibleBody, signToken, verifyToken } from '../lib/oauth'
+import { getSubscriberFeatures } from '../lib/subscriber'
 import { handleVercelTool } from '../lib/vercel'
 import mcpHandler from '../server/mcp'
 import registerHandler from '../server/oauth/register'
 import { createMockReq, createMockRes, makeFetchResponse } from './helpers'
+
+vi.mock('../lib/subscriber', () => ({
+	getSubscriberFeatures: vi.fn(),
+	getSubscriberOauthToken: vi.fn(),
+}))
+
+const CREDS = { token: 'vcp_test_token', teamId: null }
 
 describe('lib/oauth parseFlexibleBody', () => {
 	it('parses JSON and form-encoded Buffer bodies', async () => {
@@ -107,12 +115,26 @@ describe('api/mcp streamed bodies', () => {
 	const headers = {
 		'x-forwarded-proto': 'https',
 		'x-forwarded-host': 'gh-mcp.patmac.ca',
-		authorization: 'Bearer static-secret',
+		authorization: `Bearer ${signToken(
+			{
+				typ: 'access',
+				sub: 'user_paid',
+				role: 'subscriber',
+				exp: Math.floor(Date.now() / 1000) + 3600,
+			},
+			'static-secret',
+		)}`,
 		'content-type': 'application/json',
 	}
 
 	beforeEach(() => {
 		process.env.MCP_AUTH_TOKEN = 'static-secret'
+		vi.mocked(getSubscriberFeatures).mockResolvedValue({
+			github: true,
+			vercel: false,
+			search_console: false,
+			colab: false,
+		})
 	})
 
 	afterEach(() => {
@@ -149,15 +171,11 @@ describe('api/mcp streamed bodies', () => {
 })
 
 describe('lib/vercel optional fields', () => {
-	const originalEnv = { ...process.env }
-
 	beforeEach(() => {
-		process.env.VERCEL_TOKEN = 'vcp_test_token'
 		vi.stubGlobal('fetch', vi.fn())
 	})
 
 	afterEach(() => {
-		process.env = { ...originalEnv }
 		vi.unstubAllGlobals()
 	})
 
@@ -167,15 +185,19 @@ describe('lib/vercel optional fields', () => {
 			makeFetchResponse({ id: 'prj_9', name: 'full' }),
 		)
 
-		await handleVercelTool('vercel_create_project', {
-			name: 'full',
-			framework: 'nextjs',
-			gitRepository: { type: 'github', repo: 'o/r' },
-			buildCommand: 'bun run build',
-			installCommand: 'bun install',
-			outputDirectory: '.next',
-			rootDirectory: 'app',
-		})
+		await handleVercelTool(
+			'vercel_create_project',
+			{
+				name: 'full',
+				framework: 'nextjs',
+				gitRepository: { type: 'github', repo: 'o/r' },
+				buildCommand: 'bun run build',
+				installCommand: 'bun install',
+				outputDirectory: '.next',
+				rootDirectory: 'app',
+			},
+			CREDS,
+		)
 
 		const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
 		expect(body).toEqual({
@@ -196,31 +218,43 @@ describe('lib/vercel optional fields', () => {
 			type: 'encrypted',
 		}
 		await expect(
-			handleVercelTool('vercel_add_env_var', {
-				...base,
-				target: ['production'],
-			}),
+			handleVercelTool(
+				'vercel_add_env_var',
+				{
+					...base,
+					target: ['production'],
+				},
+				CREDS,
+			),
 		).rejects.toThrow(/value/)
 		await expect(
-			handleVercelTool('vercel_add_env_var', {
-				...base,
-				value: 'v',
-				target: [],
-			}),
+			handleVercelTool(
+				'vercel_add_env_var',
+				{
+					...base,
+					value: 'v',
+					target: [],
+				},
+				CREDS,
+			),
 		).rejects.toThrow(/target/)
 
 		const fetchMock = vi.mocked(fetch)
 		fetchMock.mockResolvedValueOnce(
 			makeFetchResponse({ id: 'env_1', key: 'API_KEY' }),
 		)
-		await handleVercelTool('vercel_add_env_var', {
-			...base,
-			value: 'secret-value',
-			target: ['preview'],
-			gitBranch: 'feature',
-			comment: 'note',
-			upsert: true,
-		})
+		await handleVercelTool(
+			'vercel_add_env_var',
+			{
+				...base,
+				value: 'secret-value',
+				target: ['preview'],
+				gitBranch: 'feature',
+				comment: 'note',
+				upsert: true,
+			},
+			CREDS,
+		)
 		const [url, init] = fetchMock.mock.calls[0]
 		expect(String(url)).toContain('upsert=true')
 		expect(JSON.parse(String(init?.body))).toMatchObject({
@@ -232,22 +266,26 @@ describe('lib/vercel optional fields', () => {
 	it('sends every editable field and rejects an empty edit', async () => {
 		const ids = { projectIdOrName: 'prj_1', envId: 'env_1' }
 		await expect(
-			handleVercelTool('vercel_edit_env_var', ids),
+			handleVercelTool('vercel_edit_env_var', ids, CREDS),
 		).rejects.toThrow(/at least one/)
 
 		const fetchMock = vi.mocked(fetch)
 		fetchMock.mockResolvedValueOnce(
 			makeFetchResponse({ id: 'env_1', key: 'NEW' }),
 		)
-		await handleVercelTool('vercel_edit_env_var', {
-			...ids,
-			key: 'NEW',
-			value: 'v2',
-			type: 'plain',
-			target: ['production'],
-			gitBranch: null,
-			comment: 'updated',
-		})
+		await handleVercelTool(
+			'vercel_edit_env_var',
+			{
+				...ids,
+				key: 'NEW',
+				value: 'v2',
+				type: 'plain',
+				target: ['production'],
+				gitBranch: null,
+				comment: 'updated',
+			},
+			CREDS,
+		)
 		expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
 			key: 'NEW',
 			value: 'v2',

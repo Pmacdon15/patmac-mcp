@@ -11,8 +11,8 @@ import handler from '../../../../server/oauth/authorize'
 
 /**
  * Who is signed in to Clerk on the approval page: undefined when Clerk is not
- * configured (the owner's passphrase page, as before), null when nobody is
- * signed in. Which services the plan unlocks (one Clerk Billing feature per
+ * configured (the page then says sign-in isn't set up, HTTP 503), null when
+ * nobody is signed in. Which services the plan unlocks (one Clerk Billing feature per
  * service) comes from the live Clerk session on every GET and POST, so the
  * form itself is never trusted.
  */

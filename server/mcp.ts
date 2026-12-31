@@ -1,19 +1,13 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { COLAB_TOOL_NAMES, COLAB_TOOLS, handleColabTool } from '../lib/colab'
+import { COLAB_TOOLS, handleColabTool } from '../lib/colab'
 import {
 	GITHUB_REPO_TOOL_NAMES,
 	GITHUB_REPO_TOOLS,
 	handleGithubRepoTool,
 } from '../lib/github-repos'
-import {
-	constantTimeEqual,
-	getBaseUrl,
-	setCorsHeaders,
-	verifyToken,
-} from '../lib/oauth'
+import { getBaseUrl, setCorsHeaders, verifyToken } from '../lib/oauth'
 import {
 	handleSearchConsoleTool,
-	SEARCH_CONSOLE_TOOL_NAMES,
 	SEARCH_CONSOLE_TOOLS,
 } from '../lib/search-console'
 import { captureError, Sentry, withSentry } from '../lib/sentry'
@@ -21,7 +15,6 @@ import {
 	COLAB_SCOPE,
 	GITHUB_SCOPES,
 	hasAnyFeature,
-	noFeatures,
 	SEARCH_CONSOLE_SCOPE,
 	SERVICE_IDS,
 	SERVICES,
@@ -32,11 +25,7 @@ import {
 	getSubscriberFeatures,
 	getSubscriberOauthToken,
 } from '../lib/subscriber'
-import {
-	handleVercelTool,
-	VERCEL_TOOL_NAMES,
-	VERCEL_TOOLS,
-} from '../lib/vercel'
+import { handleVercelTool, VERCEL_TOOLS } from '../lib/vercel'
 import { getVercelTokenForUser } from '../lib/vercel-tokens'
 
 const GITHUB_GRAPHQL_URL = 'https://api.github.com/graphql'
@@ -207,50 +196,25 @@ const GITHUB_TOOLS = [
 	},
 ] as const
 
-const TOOLS = [
-	...GITHUB_TOOLS,
-	...GITHUB_REPO_TOOLS,
-	...VERCEL_TOOLS,
-	...SEARCH_CONSOLE_TOOLS,
-	...COLAB_TOOLS,
-] as const
+type Tool =
+	| (typeof GITHUB_TOOLS)[number]
+	| (typeof GITHUB_REPO_TOOLS)[number]
+	| (typeof VERCEL_TOOLS)[number]
+	| (typeof SEARCH_CONSOLE_TOOLS)[number]
+	| (typeof COLAB_TOOLS)[number]
 
 /**
- * Subscribers' tools are locked per service: each service's tools need that
- * service's Clerk Billing feature, and run with the subscriber's own
- * accounts (GitHub and Google through Clerk, Vercel through the token they
- * saved). Descriptions are reworded so they never mention the owner's
- * credentials.
+ * Every tool belongs to one service. A user sees and can call a service's
+ * tools only while their Clerk plan includes that service's feature, and the
+ * tools run with the account the user connected for it (GitHub and Google
+ * through Clerk, Vercel through the token they saved). There are no
+ * server-wide credentials.
  */
-function forSubscribers(text: string): string {
-	return text
-		.replace(/GITHUB_TOKEN/g, 'your connected GitHub account')
-		.replace(/the owner's Google account/g, 'your connected Google account')
-		.replace(/the owner's /g, 'your ')
-		.replace(
-			/defaults to VERCEL_TEAM_ID env var/g,
-			'defaults to the team saved with your Vercel token',
-		)
-}
-
-type Tool = (typeof TOOLS)[number]
-
-function rewordTool(tool: Tool): Tool {
-	return JSON.parse(forSubscribers(JSON.stringify(tool))) as Tool
-}
-
 const SERVICE_TOOLS: Record<ServiceId, readonly Tool[]> = {
 	github: [...GITHUB_TOOLS, ...GITHUB_REPO_TOOLS],
 	vercel: VERCEL_TOOLS,
 	search_console: SEARCH_CONSOLE_TOOLS,
 	colab: COLAB_TOOLS,
-}
-
-const SUBSCRIBER_TOOLS: Record<ServiceId, Tool[]> = {
-	github: SERVICE_TOOLS.github.map(rewordTool),
-	vercel: SERVICE_TOOLS.vercel.map(rewordTool),
-	search_console: SERVICE_TOOLS.search_console.map(rewordTool),
-	colab: SERVICE_TOOLS.colab.map(rewordTool),
 }
 
 const TOOL_SERVICE: ReadonlyMap<string, ServiceId> = new Map(
@@ -259,29 +223,33 @@ const TOOL_SERVICE: ReadonlyMap<string, ServiceId> = new Map(
 	),
 )
 
-function subscriberTools(features: ServiceFeatures): Tool[] {
+function toolsFor(features: ServiceFeatures): Tool[] {
 	return SERVICE_IDS.flatMap((service) =>
-		features[service] ? SUBSCRIBER_TOOLS[service] : [],
+		features[service] ? [...SERVICE_TOOLS[service]] : [],
 	)
 }
 
 const INACTIVE_SUBSCRIPTION = 'Your Patmac MCP subscription is not active.'
 
-type Principal = { kind: 'owner' } | { kind: 'subscriber'; userId: string }
-
 interface RequestContext {
-	principal: Principal
+	/** The Clerk user id the access token was issued to. */
+	userId: string
 	baseUrl: string
-	/** Services the subscriber's plan unlocks (subscribers only). */
-	features?: ServiceFeatures
+	/** Services the user's plan unlocks, re-checked on every request. */
+	features: ServiceFeatures
 }
 
 type AuthResult =
 	| { state: 'missing' }
 	| { state: 'invalid' }
-	| { state: 'valid'; principal: Principal }
+	| { state: 'valid'; userId: string }
 
-function checkAuth(req: VercelRequest, expectedToken: string): AuthResult {
+/**
+ * Only HMAC-signed OAuth access tokens issued to a Clerk user are accepted.
+ * The signing secret itself is never a bearer token, and a token without a
+ * Clerk user id (`sub`) is refused.
+ */
+function checkAuth(req: VercelRequest, signingSecret: string): AuthResult {
 	const header = req.headers.authorization
 	if (typeof header !== 'string') {
 		return { state: 'missing' }
@@ -297,26 +265,9 @@ function checkAuth(req: VercelRequest, expectedToken: string): AuthResult {
 		return { state: 'missing' }
 	}
 
-	// Accept raw static MCP_AUTH_TOKEN (CLI/curl compatibility)
-	if (constantTimeEqual(providedToken, expectedToken)) {
-		return { state: 'valid', principal: { kind: 'owner' } }
-	}
-
-	// Accept valid HMAC-signed OAuth access_token
-	const oauthPayload = verifyToken(providedToken, expectedToken, 'access')
-	if (oauthPayload) {
-		// Owner tokens carry no subject; subscriber tokens carry the Clerk
-		// user id. A token that claims to be a subscriber's without one is
-		// refused rather than treated as the owner's.
-		if (oauthPayload.sub === undefined && oauthPayload.role === undefined) {
-			return { state: 'valid', principal: { kind: 'owner' } }
-		}
-		if (typeof oauthPayload.sub === 'string' && oauthPayload.sub) {
-			return {
-				state: 'valid',
-				principal: { kind: 'subscriber', userId: oauthPayload.sub },
-			}
-		}
+	const payload = verifyToken(providedToken, signingSecret, 'access')
+	if (payload && typeof payload.sub === 'string' && payload.sub) {
+		return { state: 'valid', userId: payload.sub }
 	}
 
 	return { state: 'invalid' }
@@ -369,7 +320,7 @@ function permissionHint(messages: string): string | null {
 	if (!/resource not accessible/i.test(messages)) {
 		return null
 	}
-	return `GitHub GraphQL error: ${messages}. The server's GITHUB_TOKEN lacks permission for this request. Grant the token access to the target repository with "Contents: Read and write" (and "Metadata: Read") for fine-grained tokens, or the "repo" scope for classic tokens, then retry.`
+	return `GitHub GraphQL error: ${messages}. Your connected GitHub account can't do this on that repository.`
 }
 
 async function githubGraphQL<T>(
@@ -695,12 +646,7 @@ async function handleRpcMessage(
 		}
 
 		case 'tools/list': {
-			return jsonRpcResult(id, {
-				tools:
-					ctx.principal.kind === 'owner'
-						? TOOLS
-						: subscriberTools(ctx.features ?? noFeatures()),
-			})
+			return jsonRpcResult(id, { tools: toolsFor(ctx.features) })
 		}
 
 		case 'tools/call': {
@@ -717,17 +663,7 @@ async function handleRpcMessage(
 					op: 'mcp.tool',
 					attributes: { 'mcp.tool.name': toolName },
 				},
-				() =>
-					ctx.principal.kind === 'owner'
-						? callTool(id, toolName, args)
-						: callSubscriberTool(
-								id,
-								toolName,
-								args,
-								ctx.principal.userId,
-								ctx.baseUrl,
-								ctx.features ?? noFeatures(),
-							),
+				() => callTool(id, toolName, args, ctx),
 			)
 		}
 
@@ -737,66 +673,6 @@ async function handleRpcMessage(
 			}
 			return jsonRpcError(id, -32601, `Method not found: ${msg.method}`)
 		}
-	}
-}
-
-async function callTool(
-	id: string | number | null,
-	toolName: string,
-	args: Record<string, unknown>,
-): Promise<JsonRpcResponse> {
-	try {
-		if (VERCEL_TOOL_NAMES.has(toolName)) {
-			const result = await handleVercelTool(toolName, args)
-			return jsonRpcResult(id, toolTextResult(result))
-		}
-
-		if (SEARCH_CONSOLE_TOOL_NAMES.has(toolName)) {
-			const result = await handleSearchConsoleTool(toolName, args)
-			return jsonRpcResult(id, toolTextResult(result))
-		}
-
-		if (COLAB_TOOL_NAMES.has(toolName)) {
-			const result = await handleColabTool(toolName, args)
-			return jsonRpcResult(id, toolTextResult(result))
-		}
-
-		const githubToken = process.env.GITHUB_TOKEN
-		if (!githubToken) {
-			return jsonRpcResult(
-				id,
-				toolTextResult(
-					'Server misconfigured: GITHUB_TOKEN is not set.',
-					true,
-				),
-			)
-		}
-
-		if (toolName === 'get_branch_head') {
-			const owner = assertNonEmptyString(args.owner, 'owner')
-			const repo = assertNonEmptyString(args.repo, 'repo')
-			const branch = assertNonEmptyString(args.branch, 'branch')
-			const head = await fetchBranchHead(owner, repo, branch, githubToken)
-			return jsonRpcResult(id, toolTextResult(head))
-		}
-
-		if (GITHUB_REPO_TOOL_NAMES.has(toolName)) {
-			const result = await handleGithubRepoTool(
-				toolName,
-				args,
-				githubToken,
-			)
-			return jsonRpcResult(id, toolTextResult(result))
-		}
-
-		if (toolName === 'commit_signed_files') {
-			const commit = await commitSignedFiles(args, githubToken)
-			return jsonRpcResult(id, toolTextResult(commit))
-		}
-
-		return jsonRpcError(id, -32602, `Unknown tool: ${toolName}`)
-	} catch (err) {
-		return toolFailure(id, toolName, err)
 	}
 }
 
@@ -824,18 +700,15 @@ function connectFirst(service: ServiceId, baseUrl: string): string {
 }
 
 /**
- * Tool calls for a paying subscriber. Each tool needs its service's feature
- * in the subscriber's plan, and runs with the account the subscriber
- * connected for that service. Never falls back to the owner's environment
- * credentials.
+ * A tool call for a signed-in Clerk user. Each tool needs its service's
+ * feature in the user's plan, and runs only with the account the user
+ * connected for that service.
  */
-async function callSubscriberTool(
+async function callTool(
 	id: string | number | null,
 	toolName: string,
 	args: Record<string, unknown>,
-	userId: string,
-	baseUrl: string,
-	features: ServiceFeatures,
+	{ userId, baseUrl, features }: RequestContext,
 ): Promise<JsonRpcResponse> {
 	const service = TOOL_SERVICE.get(toolName)
 	if (!service) {
@@ -926,7 +799,6 @@ async function callSubscriberTool(
 				toolName,
 				args,
 				githubToken,
-				{ tokenLabel: 'your connected GitHub account' },
 			)
 			return jsonRpcResult(id, toolTextResult(result))
 		}
@@ -981,20 +853,21 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			)
 	}
 
-	const expectedToken = process.env.MCP_AUTH_TOKEN
-	if (!expectedToken) {
+	// MCP_AUTH_TOKEN is only the secret that signs OAuth codes and tokens.
+	const signingSecret = process.env.MCP_AUTH_TOKEN
+	if (!signingSecret) {
 		return res
 			.status(500)
 			.json(
 				jsonRpcError(
 					null,
 					-32000,
-					'Server misconfigured: MCP_AUTH_TOKEN is not set.',
+					'Server misconfigured: the token signing secret (MCP_AUTH_TOKEN) is not set.',
 				),
 			)
 	}
 
-	const auth = checkAuth(req, expectedToken)
+	const auth = checkAuth(req, signingSecret)
 	const baseUrl = getBaseUrl(req)
 	const baseChallenge = `Bearer realm="${SERVER_NAME}", resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`
 	if (auth.state !== 'valid') {
@@ -1006,13 +879,10 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 		return res.status(401).json(jsonRpcError(null, -32001, 'Unauthorized'))
 	}
 
-	// A subscriber's token outlives a cancelled plan, so every request
-	// re-checks which services the plan unlocks (cached per user).
-	const features =
-		auth.principal.kind === 'subscriber'
-			? await getSubscriberFeatures(auth.principal.userId)
-			: undefined
-	if (features && !hasAnyFeature(features)) {
+	// A token outlives a cancelled plan, so every request re-checks which
+	// services the plan unlocks (cached per user).
+	const features = await getSubscriberFeatures(auth.userId)
+	if (!hasAnyFeature(features)) {
 		res.setHeader(
 			'WWW-Authenticate',
 			`${baseChallenge}, error="insufficient_scope", error_description="${INACTIVE_SUBSCRIPTION}"`,
@@ -1028,7 +898,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
 			)
 	}
 
-	const ctx: RequestContext = { principal: auth.principal, baseUrl, features }
+	const ctx: RequestContext = { userId: auth.userId, baseUrl, features }
 
 	let body: unknown
 	try {

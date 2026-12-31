@@ -26,7 +26,7 @@ if (dsn) {
 			1.0,
 		),
 		// Requests carry bearer tokens, OAuth codes and commit file contents,
-		// and local variables hold GITHUB_TOKEN / VERCEL_TOKEN: collect none of it.
+		// and local variables hold users' GitHub, Google and Vercel tokens: collect none of it.
 		dataCollection: {
 			userInfo: false,
 			cookies: false,

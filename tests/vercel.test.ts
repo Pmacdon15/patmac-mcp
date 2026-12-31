@@ -1,18 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { handleVercelTool, VERCEL_TOOLS } from '../lib/vercel'
+import {
+	handleVercelTool,
+	VERCEL_TOOLS,
+	type VercelCredentials,
+} from '../lib/vercel'
 import { makeFetchResponse } from './helpers'
 
-describe('lib/vercel', () => {
-	const originalEnv = { ...process.env }
+const CREDS: VercelCredentials = {
+	token: 'vcp_test_token',
+	teamId: 'team_default',
+}
 
+function callVercel(
+	name: string,
+	args: Record<string, unknown>,
+	creds: VercelCredentials = CREDS,
+) {
+	return handleVercelTool(name, args, creds)
+}
+
+describe('lib/vercel', () => {
 	beforeEach(() => {
-		process.env.VERCEL_TOKEN = 'vcp_test_token'
-		process.env.VERCEL_TEAM_ID = 'team_default'
 		vi.stubGlobal('fetch', vi.fn())
 	})
 
 	afterEach(() => {
-		process.env = { ...originalEnv }
 		vi.unstubAllGlobals()
 	})
 
@@ -20,11 +32,33 @@ describe('lib/vercel', () => {
 		expect(VERCEL_TOOLS).toHaveLength(20)
 	})
 
-	it('throws a clear error when VERCEL_TOKEN is missing', async () => {
-		delete process.env.VERCEL_TOKEN
+	it('refuses a call without a saved token and calls nothing', async () => {
 		await expect(
-			handleVercelTool('vercel_list_projects', {}),
-		).rejects.toThrow(/VERCEL_TOKEN is not set/)
+			callVercel(
+				'vercel_list_projects',
+				{},
+				{ token: '  ', teamId: null },
+			),
+		).rejects.toThrow(/Save one on the Connections page/)
+		expect(fetch).not.toHaveBeenCalled()
+	})
+
+	it('never reads VERCEL_TOKEN or VERCEL_TEAM_ID from the environment', async () => {
+		vi.stubEnv('VERCEL_TOKEN', 'env_token_should_not_be_used')
+		vi.stubEnv('VERCEL_TEAM_ID', 'team_env')
+		vi.mocked(fetch).mockResolvedValueOnce(
+			makeFetchResponse({ projects: [] }),
+		)
+		await callVercel(
+			'vercel_list_projects',
+			{},
+			{ token: 'user_token', teamId: null },
+		)
+		const [url, init] = vi.mocked(fetch).mock.calls[0]
+		expect(new URL(String(url)).searchParams.get('teamId')).toBeNull()
+		const headers = (init?.headers ?? {}) as Record<string, string>
+		expect(headers.Authorization).toBe('Bearer user_token')
+		vi.unstubAllEnvs()
 	})
 
 	it('handles project tools (list, get, create, edit) and teamId resolution', async () => {
@@ -59,7 +93,7 @@ describe('lib/vercel', () => {
 				}),
 			)
 
-		const list = (await handleVercelTool('vercel_list_projects', {
+		const list = (await callVercel('vercel_list_projects', {
 			search: 'patmac',
 			limit: 5,
 		})) as { projects: Array<{ latestDeploymentUrl: string }> }
@@ -70,7 +104,7 @@ describe('lib/vercel', () => {
 			'teamId=team_default',
 		)
 
-		await handleVercelTool('vercel_get_project', {
+		await callVercel('vercel_get_project', {
 			projectIdOrName: 'patmac-mcp',
 			teamId: 'team_override',
 		})
@@ -78,13 +112,13 @@ describe('lib/vercel', () => {
 			'teamId=team_override',
 		)
 
-		await handleVercelTool('vercel_create_project', {
+		await callVercel('vercel_create_project', {
 			name: 'new-app',
 			gitRepository: { type: 'github', repo: 'Pmacdon15/new-app' },
 		})
 		expect(fetchMock.mock.calls[2][1]?.method).toBe('POST')
 
-		const edited = await handleVercelTool('vercel_edit_project', {
+		const edited = await callVercel('vercel_edit_project', {
 			projectIdOrName: 'new-app',
 			nodeVersion: '22.x',
 		})
@@ -133,7 +167,7 @@ describe('lib/vercel', () => {
 			)
 			.mockResolvedValueOnce(makeFetchResponse({ id: 'env_2' }))
 
-		const listed = await handleVercelTool('vercel_list_env_vars', {
+		const listed = await callVercel('vercel_list_env_vars', {
 			projectIdOrName: 'patmac-mcp',
 		})
 		expect(String(fetchMock.mock.calls[0][0])).not.toContain('decrypt=true')
@@ -141,7 +175,7 @@ describe('lib/vercel', () => {
 		expect(JSON.stringify(listed)).not.toContain('vsmValue')
 		expect(JSON.stringify(listed)).not.toContain('legacyValue')
 
-		const added = await handleVercelTool('vercel_add_env_var', {
+		const added = await callVercel('vercel_add_env_var', {
 			projectIdOrName: 'patmac-mcp',
 			key: 'API_KEY',
 			value: leakedSecret,
@@ -152,14 +186,14 @@ describe('lib/vercel', () => {
 		expect(String(fetchMock.mock.calls[1][0])).toContain('upsert=true')
 		expect(JSON.stringify(added)).not.toContain(leakedSecret)
 
-		const edited = await handleVercelTool('vercel_edit_env_var', {
+		const edited = await callVercel('vercel_edit_env_var', {
 			projectIdOrName: 'patmac-mcp',
 			envId: 'env_2',
 			value: leakedSecret,
 		})
 		expect(JSON.stringify(edited)).not.toContain(leakedSecret)
 
-		const deleted = await handleVercelTool('vercel_delete_env_var', {
+		const deleted = await callVercel('vercel_delete_env_var', {
 			projectIdOrName: 'patmac-mcp',
 			envId: 'env_2',
 		})
@@ -173,7 +207,7 @@ describe('lib/vercel', () => {
 		)
 
 		await expect(
-			handleVercelTool('vercel_add_env_var', {
+			callVercel('vercel_add_env_var', {
 				projectIdOrName: 'patmac-mcp',
 				key: 'TOKEN',
 				value: secretVal,
@@ -197,19 +231,19 @@ describe('lib/vercel', () => {
 				makeFetchResponse({ name: 'gh-mcp.patmac.ca', verified: true }),
 			)
 
-		await handleVercelTool('vercel_list_project_domains', {
+		await callVercel('vercel_list_project_domains', {
 			projectIdOrName: 'patmac-mcp',
 		})
-		await handleVercelTool('vercel_add_project_domain', {
+		await callVercel('vercel_add_project_domain', {
 			projectIdOrName: 'patmac-mcp',
 			name: 'gh-mcp.patmac.ca',
 		})
-		const removed = await handleVercelTool('vercel_remove_project_domain', {
+		const removed = await callVercel('vercel_remove_project_domain', {
 			projectIdOrName: 'patmac-mcp',
 			domain: 'gh-mcp.patmac.ca',
 		})
 		expect(removed).toEqual({ removed: true, domain: 'gh-mcp.patmac.ca' })
-		await handleVercelTool('vercel_verify_project_domain', {
+		await callVercel('vercel_verify_project_domain', {
 			projectIdOrName: 'patmac-mcp',
 			domain: 'gh-mcp.patmac.ca',
 		})
@@ -237,22 +271,22 @@ describe('lib/vercel', () => {
 			.mockResolvedValueOnce(makeFetchResponse({ uid: 'rec_2' }))
 			.mockResolvedValueOnce(makeFetchResponse({}))
 
-		const domains = (await handleVercelTool('vercel_list_domains', {})) as {
+		const domains = (await callVercel('vercel_list_domains', {})) as {
 			domains: Array<{ name: string }>
 		}
 		expect(domains.domains[0].name).toBe('patmac.ca')
 
-		await handleVercelTool('vercel_list_dns_records', {
+		await callVercel('vercel_list_dns_records', {
 			domain: 'patmac.ca',
 		})
-		await handleVercelTool('vercel_create_dns_record', {
+		await callVercel('vercel_create_dns_record', {
 			domain: 'patmac.ca',
 			name: 'gh-mcp',
 			type: 'cname',
 			value: 'cname.vercel-dns.com',
 			ttl: 60,
 		})
-		const deleted = await handleVercelTool('vercel_delete_dns_record', {
+		const deleted = await callVercel('vercel_delete_dns_record', {
 			domain: 'patmac.ca',
 			recordId: 'rec_2',
 		})
@@ -294,20 +328,20 @@ describe('lib/vercel', () => {
 			)
 			.mockResolvedValueOnce(makeFetchResponse(manyEvents))
 
-		const list = (await handleVercelTool('vercel_list_deployments', {
+		const list = (await callVercel('vercel_list_deployments', {
 			projectId: 'prj_1',
 			target: 'production',
 		})) as { deployments: Array<{ url: string }> }
 		expect(list.deployments[0].url).toBe('https://patmac-mcp.vercel.app')
 
-		await handleVercelTool('vercel_get_deployment', { idOrUrl: 'dpl_1' })
-		await handleVercelTool('vercel_trigger_redeploy', {
+		await callVercel('vercel_get_deployment', { idOrUrl: 'dpl_1' })
+		await callVercel('vercel_trigger_redeploy', {
 			name: 'patmac-mcp',
 			deploymentId: 'dpl_1',
 			target: 'production',
 		})
 
-		const logs = (await handleVercelTool('vercel_get_deployment_logs', {
+		const logs = (await callVercel('vercel_get_deployment_logs', {
 			idOrUrl: 'dpl_1',
 			limit: 200,
 		})) as {
@@ -323,8 +357,7 @@ describe('lib/vercel', () => {
 		expect(logs.logs).toContain('log line 149')
 	})
 
-	it("uses a subscriber's token and saved team, never the owner's env", async () => {
-		delete process.env.VERCEL_TOKEN
+	it("uses the user's token and saved team", async () => {
 		const fetchMock = vi.mocked(fetch)
 		fetchMock
 			.mockResolvedValueOnce(makeFetchResponse({ projects: [] }))
@@ -335,19 +368,19 @@ describe('lib/vercel', () => {
 			)
 
 		const creds = { token: 'sub_token_value', teamId: 'team_sub' }
-		await handleVercelTool('vercel_list_projects', {}, creds)
-		await handleVercelTool(
+		await callVercel('vercel_list_projects', {}, creds)
+		await callVercel(
 			'vercel_list_projects',
 			{ teamId: 'team_other' },
 			creds,
 		)
-		await handleVercelTool(
+		await callVercel(
 			'vercel_list_projects',
 			{},
 			{ token: 'sub_token_value', teamId: null },
 		)
 		await expect(
-			handleVercelTool('vercel_list_projects', {}, creds),
+			callVercel('vercel_list_projects', {}, creds),
 		).rejects.toThrow('Vercel API HTTP 400: bad [REDACTED] here')
 
 		const teams = fetchMock.mock.calls.map(([url]) =>
