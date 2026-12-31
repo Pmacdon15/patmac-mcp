@@ -25,12 +25,14 @@ const ALL_FEATURES = {
 	vercel: true,
 	search_console: true,
 	colab: true,
+	clerk: false,
 }
 const NO_FEATURES = {
 	github: false,
 	vercel: false,
 	search_console: false,
 	colab: false,
+	clerk: false,
 }
 const BASE_HEADERS = {
 	'x-forwarded-proto': 'https',

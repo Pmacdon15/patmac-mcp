@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 		absolute: 'Patmac MCP: patch your AI app into your own accounts',
 	},
 	description:
-		'One remote MCP URL for your AI app: Verified GitHub commits, Vercel projects and DNS, read-only Search Console and Google Colab, all acting as you with the least access each needs.',
+		'One remote MCP URL for your AI app: Verified GitHub commits, Vercel projects and DNS, read-only Search Console, Google Colab and Clerk setup, all acting as you with the least access each needs.',
 }
 
 const tape = [
@@ -31,6 +31,8 @@ const tape = [
 	'search_console_inspect_url',
 	'colab_create_runtime',
 	'colab_execute_code',
+	'clerk_sync_keys_to_vercel',
+	'vercel_env_diff',
 	'archive_repository',
 ]
 
@@ -45,7 +47,7 @@ const steps = [
 	{
 		n: '02',
 		title: 'Connect your accounts',
-		body: 'On Connections, sign in with GitHub and Google and paste a Vercel token. Connect only the services you want.',
+		body: 'On Connections, sign in with GitHub and Google and paste a Vercel token or a Clerk Platform API key. Connect only the services you want.',
 		href: CONNECTIONS_PATH,
 		cta: 'Connections',
 	},
@@ -65,15 +67,19 @@ const security = [
 	},
 	{
 		title: 'The least access that works',
-		body: 'GitHub asks for the repo scope. Google asks for read-only Search Console and the Colab scope, each only when you connect that service. Vercel gets a token you create, scoped to one team, with an expiry you pick.',
+		body: 'GitHub asks for the repo scope. Google asks for read-only Search Console and the Colab scope, each only when you connect that service. Vercel gets a token you create, scoped to one team, with an expiry you pick. Clerk gets a Platform API key you create.',
 	},
 	{
 		title: 'Encrypted, and never shown',
-		body: 'Vercel tokens are encrypted before they’re stored. GitHub and Google tokens stay with Clerk, the sign-in provider, and are fetched only for the call that needs them. No token is ever displayed, to you after saving or to the person who runs the service.',
+		body: 'Vercel tokens and Clerk Platform API keys are encrypted before they’re stored. GitHub and Google tokens stay with Clerk, the sign-in provider, and are fetched only for the call that needs them. No token is ever displayed, to you after saving or to the person who runs the service.',
+	},
+	{
+		title: 'Secrets never pass through the chat',
+		body: 'Tools that copy Clerk keys into Vercel or generate a secret do it server-side and answer with names only. No tool ever returns a key, token or secret value to your AI app.',
 	},
 	{
 		title: 'Unplug any time',
-		body: 'Disconnect any account on the Connections page and its tools stop at once. You can also revoke access from GitHub, Google or Vercel directly.',
+		body: 'Disconnect any account on the Connections page and its tools stop at once. You can also revoke access from GitHub, Google, Vercel or Clerk directly.',
 	},
 	{
 		title: 'Checked on every call',
@@ -92,7 +98,7 @@ const faqs = [
 	},
 	{
 		q: 'Do I need a token from every service?',
-		a: 'Only from Vercel. GitHub and Google connect with their normal sign-in, asking for just the scopes listed above. For Vercel you paste a token you create yourself; scope it to one team and give it an expiry.',
+		a: 'Only from Vercel and Clerk. GitHub and Google connect with their normal sign-in, asking for just the scopes listed above. For Vercel you paste a token you create yourself; scope it to one team and give it an expiry. For Clerk you paste a Platform API key from your workspace settings; its tools also use your Vercel token.',
 	},
 	{
 		q: 'Can it do anything I can’t?',
@@ -153,9 +159,9 @@ export default function HomePage() {
 						</h1>
 						<p className="mt-8 max-w-xl text-lg text-(--ink-2) sm:text-xl">
 							One MCP URL gives your AI app tools for GitHub,
-							Vercel, Google Search Console and Google Colab. It
-							acts only as you, with only the access each service
-							needs.
+							Vercel, Google Search Console, Google Colab and
+							Clerk. It acts only as you, with only the access
+							each service needs.
 						</p>
 						<div className="mt-10 flex flex-wrap items-center gap-6">
 							<Link className={buttonPrimary} href="/pricing">
@@ -201,8 +207,8 @@ export default function HomePage() {
 				>
 					<SectionHead n="01" title="The patch panel">
 						<p>
-							Four services, each locked behind its own feature of
-							your plan. Today the one plan includes all four.
+							Five services, each locked behind its own feature of
+							your plan. Today the one plan includes all five.
 						</p>
 					</SectionHead>
 					<div className="grid border-t-2 border-l-2 border-(--rule) sm:grid-cols-2 md:col-span-8 lg:col-span-9">

@@ -134,6 +134,7 @@ describe('api/mcp streamed bodies', () => {
 			vercel: false,
 			search_console: false,
 			colab: false,
+			clerk: false,
 		})
 	})
 

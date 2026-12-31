@@ -45,7 +45,7 @@ const processors = [
 	},
 	{
 		name: 'Neon',
-		role: 'Postgres database that holds your encrypted Vercel token and its details.',
+		role: 'Postgres database that holds your encrypted Vercel token and Clerk Platform API key, and their details.',
 	},
 	{
 		name: 'Vercel',
@@ -129,6 +129,14 @@ const sections: LegalSection[] = [
 					database, together with the team id you chose, your Vercel
 					username, the token’s expiry date and when you saved it. It
 					is never shown again, to you or to us.
+				</li>
+				<li>
+					<strong>Your Clerk Platform API key.</strong> If you paste
+					one, it is encrypted the same way before it is saved, with a
+					label for your Clerk workspace and when you saved it. The
+					Clerk tools use it to read your apps’ keys and copy them
+					straight into your Vercel project; those keys are never
+					shown in the chat or stored by us.
 				</li>
 				<li>
 					<strong>AI app sign-ins.</strong> When you approve your AI
@@ -291,12 +299,12 @@ const sections: LegalSection[] = [
 		body: (
 			<ul className="list-disc space-y-3 pl-5">
 				<li>
-					<strong>Vercel token:</strong> kept until you disconnect it.
-					Disconnecting on the{' '}
+					<strong>Vercel token and Clerk Platform API key:</strong>{' '}
+					kept until you disconnect them. Disconnecting on the{' '}
 					<Link className={textLink} href={CONNECTIONS_PATH}>
 						Connections
 					</Link>{' '}
-					page deletes it from our database straight away.
+					page deletes them from our database straight away.
 				</li>
 				<li>
 					<strong>GitHub and Google:</strong> kept by Clerk until you
@@ -339,12 +347,12 @@ const sections: LegalSection[] = [
 		body: (
 			<p>
 				Every tool acts only through accounts you connected, and your
-				plan is checked on every call. Vercel tokens are encrypted
-				before they are stored, GitHub and Google tokens stay with
-				Clerk, and no token is ever shown on the site. Connections use
-				HTTPS. No system is perfectly secure, but we work to protect
-				your information and will tell affected users about a breach as
-				the law requires. The code is{' '}
+				plan is checked on every call. Vercel tokens and Clerk Platform
+				API keys are encrypted before they are stored, GitHub and Google
+				tokens stay with Clerk, and no token is ever shown on the site.
+				Connections use HTTPS. No system is perfectly secure, but we
+				work to protect your information and will tell affected users
+				about a breach as the law requires. The code is{' '}
 				<External href={REPO_URL}>open source</External>, so you can
 				check how it works.
 			</p>

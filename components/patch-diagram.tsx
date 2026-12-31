@@ -4,13 +4,14 @@ import { SERVICE_DETAILS } from './service-details'
 const OUT_X = 262
 const JACK_X = 452
 const PANEL = { x: 168, y: 96, w: 94, h: 228 }
-const SERVICE_Y = [52, 156, 260, 364]
-const PANEL_Y = [140, 186, 232, 278]
+const SERVICE_Y = [44, 126, 208, 290, 372]
+const PANEL_Y = [132, 172, 212, 252, 292]
 const SHORT_NAMES: Record<string, string> = {
 	github: 'GitHub',
 	vercel: 'Vercel',
 	search_console: 'Search Console',
 	colab: 'Colab',
+	clerk: 'Clerk',
 }
 
 function Cable({ d, color }: { d: string; color: string }) {
@@ -58,7 +59,7 @@ function Socket({ x, y, label }: { x: number; y: number; label?: string }) {
 
 /**
  * Fig. 1 on the home page: your AI app patched into the MCP panel, and the
- * panel patched out to the four services, one cable colour each.
+ * panel patched out to the five services, one cable colour each.
  */
 export function PatchDiagram() {
 	return (
@@ -71,7 +72,8 @@ export function PatchDiagram() {
 			<title id="patch-title">Signal path</title>
 			<desc id="patch-desc">
 				Your AI app connects to Patmac MCP, which connects to your own
-				GitHub, Vercel, Google Search Console and Google Colab accounts.
+				GitHub, Vercel, Google Search Console, Google Colab and Clerk
+				accounts.
 			</desc>
 
 			<Cable
