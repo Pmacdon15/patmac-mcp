@@ -337,6 +337,23 @@ describe('lib/colab', () => {
 		)
 	})
 
+	it('requires runtimeSpec and explains upstream 400 payload errors', async () => {
+		await expect(
+			callColab('colab_create_runtime', { runtime: {} }),
+		).rejects.toThrow(/runtimeSpec is required/)
+		vi.mocked(fetch).mockResolvedValueOnce(
+			new Response(
+				'Invalid JSON payload received. Unknown name "key" at runtime.runtime_spec',
+				{ status: 400 },
+			),
+		)
+		await expect(
+			callColab('colab_create_runtime', {
+				runtime: { runtimeSpec: { key: 'x' } },
+			}),
+		).rejects.toThrow(/Copy runtimeSpec exactly/)
+	})
+
 	it('rejects invalid input types and unknown tool names', async () => {
 		await expect(
 			callColab('colab_create_runtime', { runtime: 'bad' }),

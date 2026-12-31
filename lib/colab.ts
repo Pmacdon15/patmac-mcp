@@ -364,6 +364,10 @@ async function callColabMcp(
 		if (response.status === 401 || response.status === 403) {
 			hint = ` Your connected Google account may not allow Colab access. Reconnect Google and allow ${COLAB_SCOPE}.`
 		}
+		if (response.status === 400 && /Invalid JSON payload/i.test(detail)) {
+			hint =
+				' The request had a field Colab does not recognise. Copy runtimeSpec exactly as returned by colab_list_runtime_specs instead of building it by hand.'
+		}
 		throw new Error(
 			`Google Colab MCP HTTP ${response.status}: ${detail}.${hint}`,
 		)
@@ -409,9 +413,20 @@ export async function handleColabTool(
 
 		case 'colab_create_runtime': {
 			const requestId = optionalString(args.requestId, 'requestId', 128)
+			const runtime = requireObject(args.runtime, 'runtime')
+			const spec = runtime.runtimeSpec
+			if (
+				spec === undefined ||
+				spec === null ||
+				(typeof spec !== 'object' && typeof spec !== 'string')
+			) {
+				throw new Error(
+					'runtime.runtimeSpec is required: pass a runtimeSpec exactly as returned by colab_list_runtime_specs.',
+				)
+			}
 			return callColab('create_runtime', {
 				...(requestId ? { requestId } : {}),
-				runtime: requireObject(args.runtime, 'runtime'),
+				runtime,
 			})
 		}
 
