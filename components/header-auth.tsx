@@ -11,12 +11,12 @@ export function HeaderAuth() {
 			<ClerkLoading>
 				<span
 					aria-hidden="true"
-					className="block h-8 w-20 animate-pulse bg-(--paper-3)"
+					className="block h-8 w-20 shrink-0 animate-pulse bg-(--paper-3)"
 				/>
 			</ClerkLoading>
 			<Show when="signed-out">
 				<Link
-					className="font-label border-2 border-(--rule) bg-(--ink) px-3 py-1.5 text-(--paper) hover:bg-(--acid) hover:text-(--on-acid)"
+					className="font-label shrink-0 border-2 border-(--rule) bg-(--ink) px-3 py-1.5 whitespace-nowrap text-(--paper) hover:bg-(--acid) hover:text-(--on-acid)"
 					href={SIGN_IN_PATH}
 				>
 					Sign in
